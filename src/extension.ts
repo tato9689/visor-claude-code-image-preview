@@ -679,7 +679,8 @@ async function sendToClaude(text: string, file?: string) {
   }
   const mode = vscode.workspace.getConfiguration("visor").get<string>("sendTo", "auto");
   const terms = vscode.window.terminals;
-  const named = terms.find((x) => /claude/i.test(x.name));
+  // La terminal se llama «claude»… o, como pasa a menudo, el título es un resumen de la tarea: entonces se busca la que tiene Claude dentro.
+  const named = terms.find((x) => /claude/i.test(x.name)) ?? (await terminalRunningClaude(terms));
   if (mode === "clipboard") return toClipboard(text);
   if (mode === "chat" || (mode === "auto" && !named && officialChat())) {
     if (await toOfficialChat(text, file)) return;
@@ -690,7 +691,41 @@ async function sendToClaude(text: string, file?: string) {
   term.show(false);
   term.sendText(text, false);
   // Si no es la de Claude, que se sepa dónde ha ido a parar.
-  if (!/claude/i.test(term.name)) vscode.window.setStatusBarMessage(t("Typed into the “{0}” terminal (no terminal is named “claude”)", term.name), 6000);
+  if (term !== named) vscode.window.setStatusBarMessage(t("Typed into the “{0}” terminal (no terminal is named “claude”)", term.name), 6000);
+}
+
+/**
+ * La terminal en la que corre el CLI de Claude, mirando los procesos (Linux y macOS): un proceso «claude» que desciende
+ * del shell de la terminal. En Windows, o si ps falla, undefined (y se sigue con las otras vías).
+ */
+async function terminalRunningClaude(terms: readonly vscode.Terminal[]): Promise<vscode.Terminal | undefined> {
+  if (process.platform === "win32" || !terms.length) return undefined;
+  try {
+    const out = cp.execFileSync("ps", ["-Ao", "pid=,ppid=,args="], { encoding: "utf8", timeout: 2000, maxBuffer: 8 * 1024 * 1024 });
+    const parent = new Map<number, number>();
+    const claude: number[] = [];
+    for (const line of out.split("\n")) {
+      const m = /^\s*(\d+)\s+(\d+)\s+(\S+)/.exec(line);
+      if (!m) continue;
+      parent.set(Number(m[1]), Number(m[2]));
+      if (/(^|\/)claude$/.test(m[3])) claude.push(Number(m[1]));
+    }
+    const shells = new Map<number, vscode.Terminal>();
+    for (const term of terms) {
+      const pid = await Promise.race([term.processId, new Promise<undefined>((r) => setTimeout(() => r(undefined), 500))]);
+      if (pid) shells.set(pid, term);
+    }
+    for (const pid of claude) {
+      // El propio proceso (si el shell hizo exec) o cualquiera de sus antepasados.
+      for (let p: number | undefined = pid, i = 0; p && i < 12; p = parent.get(p), i++) {
+        const term = shells.get(p);
+        if (term) return term;
+      }
+    }
+  } catch {
+    // sin ps: no pasa nada
+  }
+  return undefined;
 }
 
 function toClipboard(text: string) {

@@ -262,6 +262,25 @@ exports.run = async function () {
   if (shotDir) fs.copyFileSync(annotated, path.join(shotDir, "copia-anotada.png"));
   await vscode.commands.executeCommand("workbench.action.closeActiveEditor");
 
+
+  // La terminal de Claude no siempre se llama «claude» (el CLI pone de título un resumen de la tarea):
+  // se reconoce por el proceso «claude» que tiene dentro, aunque otra terminal esté activa.
+  for (const term of vscode.window.terminals) term.dispose();
+  await sleep(500);
+  const sink = path.join(ws, "..", "claude-typed.txt");
+  const real = vscode.window.createTerminal({ name: "✳ Fix the login bug", shellPath: "/bin/bash", shellArgs: ["--norc", "--noprofile"] });
+  real.sendText(`stty raw -echo; exec -a claude cat > "${sink}"`);
+  for (let i = 0; i < 50 && !fs.existsSync(sink); i++) await sleep(100);
+  await sleep(500);
+  const other = vscode.window.createTerminal({ name: "bash", shellPath: "/bin/bash", shellArgs: ["--norc", "--noprofile"] });
+  other.show();
+  await sleep(800);
+  await vscode.commands.executeCommand("visor.askChange", { path: foto });
+  for (let i = 0; i < 50 && !fs.readFileSync(sink, "utf8").includes("photo.jpg"); i++) await sleep(100);
+  check(fs.readFileSync(sink, "utf8") === foto + " ", `escribe en la terminal que tiene Claude dentro aunque se llame «${real.name}» (${JSON.stringify(fs.readFileSync(sink, "utf8"))})`);
+  real.dispose();
+  other.dispose();
+
   const cmds = await vscode.commands.getCommands(true);
   for (const c of ["visor.clear", "visor.togglePause", "visor.askChange", "visor.suggest"]) check(cmds.includes(c), "comando " + c);
   console.log("E2E OK");
