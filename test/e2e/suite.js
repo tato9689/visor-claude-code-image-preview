@@ -4,6 +4,7 @@ const path = require("path");
 const { execSync } = require("child_process");
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const hasCmd = (c) => { try { execSync(`command -v ${c}`, { stdio: "ignore" }); return true; } catch { return false; } };
 const shotDir = process.env.CP_SHOTS;
 let n = 0;
 async function shot(name) {
@@ -201,6 +202,24 @@ exports.run = async function () {
   typed = "";
   await ui({ action: "pasteEvent", name: "image.png", mime: "image/png", data: small("#a36") });
   check(await waitTyped(/\.visor\/screenshot-\d{8}-\d{6}\.png $/), `pegar: «screenshot-<hora>.png» (${JSON.stringify(typed)})`);
+
+  // Ctrl+V DE VERDAD: imagen en el portapapeles del escritorio (xclip), foco en el panel y la tecla con xdotool.
+  if (hasCmd("xclip") && hasCmd("xdotool")) {
+    const clipFile = path.join(ws, "..", "clip.png");
+    execSync(`convert -size 64x48 xc:'#e90' "${clipFile}"`);
+    const clip = require("child_process").spawn("xclip", ["-quiet", "-selection", "clipboard", "-t", "image/png", "-i", clipFile], { stdio: "ignore" });
+    try {
+      await sleep(500);
+      typed = "";
+      await vscode.commands.executeCommand("visor.panel.focus");
+      await sleep(700);
+      execSync("xdotool key --clearmodifiers ctrl+v");
+      check(await waitTyped(/\.visor\/screenshot-\d{8}-\d{6}(-\d+)?\.png $/), `Ctrl+V real desde el portapapeles del sistema (${JSON.stringify(typed)})`);
+      check(execSync(`identify -format %wx%h "${typed.trim()}"`).toString() === "64x48", "la imagen pegada es la del portapapeles");
+    } finally {
+      clip.kill();
+    }
+  } else console.log("  (sin xclip/xdotool: no se prueba el Ctrl+V real)");
 
   // Un archivo que no es imagen (aunque diga que lo es) no se guarda.
   const before = inOutbox().length;
