@@ -9,5 +9,11 @@
   "command._ui.title": "Abrir visor (pruebas)",
   "view.panel.name": "Previsualizaciones",
   "config.maxItems": "Cuántas previsualizaciones cargar del historial de la sesión al abrir el panel.",
-  "config.askForReview": "Pedir una sola vez, tras una semana de uso real, una valoración. Desactívalo para que no pregunte nunca."
+  "config.askForReview": "Pedir una sola vez, tras una semana de uso real, una valoración. Desactívalo para que no pregunte nunca.",
+  "config.sendTo": "Dónde escribe Visor las rutas y notas para Claude (Cambiar, Me quedo con esta, capturas, anotaciones).",
+  "config.sendTo.auto": "La terminal llamada «claude»; si no hay y está la extensión de Claude Code, su panel de chat; si no, la terminal activa o el portapapeles.",
+  "config.sendTo.terminal": "Siempre una terminal: la llamada «claude» o la activa.",
+  "config.sendTo.chat": "El panel de chat de la extensión de Claude Code (la ruta como @-mención; el texto largo, por el portapapeles).",
+  "config.sendTo.clipboard": "Solo copiarlo: lo pegas tú donde quieras.",
+  "config.saveFolder": "Carpeta para las capturas que pegues o arrastres al panel y para las copias anotadas. Relativa al proyecto (lleva su propio .gitignore) o una ruta absoluta."
 }

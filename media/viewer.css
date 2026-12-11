@@ -79,3 +79,28 @@ figcaption { font-size: 0.9em; opacity: 0.85; word-break: break-all; text-align:
 .take .takename { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .take audio, .grid audio { width: 100%; min-width: 220px; }
 .take.broken .takename { color: var(--vscode-editorWarning-foreground, #cca700); white-space: normal; }
+
+.spacer { flex: 1; }
+
+/* ---- anotar → Claude ---- */
+.annot { flex: 1; display: flex; gap: 16px; padding: 12px; align-items: flex-start; min-height: 0; overflow: auto; }
+.annot-stage { position: relative; flex: none; line-height: 0; }
+.annot-stage img { display: block; user-select: none; -webkit-user-drag: none; }
+.annot-layer { position: absolute; inset: 0; cursor: crosshair; touch-action: none; }
+.annot-side { flex: 0 0 280px; display: flex; flex-direction: column; gap: 8px; }
+.annot-help, .annot-status { margin: 0; opacity: 0.8; line-height: 1.4; }
+.annot-notes { display: flex; flex-direction: column; gap: 6px; }
+.annot-row { display: flex; gap: 6px; align-items: center; }
+.annot-row .num {
+  flex: none; width: 20px; height: 20px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center;
+  background: #e5484d; color: #fff; font-weight: 700; font-size: 0.85em;
+}
+.annot-row input, .annot-general {
+  flex: 1; min-width: 0; font: inherit;
+  background: var(--vscode-input-background); color: var(--vscode-input-foreground);
+  border: 1px solid var(--vscode-input-border, transparent); border-radius: 2px; padding: 4px 6px;
+}
+.annot-general { resize: vertical; }
+.annot-row input:focus, .annot-general:focus { outline: 1px solid var(--vscode-focusBorder); outline-offset: -1px; }
+button:disabled { opacity: 0.5; cursor: default; }
+@media (max-width: 700px) { .annot { flex-direction: column; } .annot-side { flex-basis: auto; width: 100%; } }

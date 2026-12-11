@@ -1,8 +1,8 @@
 {
   "name": "visor-for-claude-code",
   "displayName": "Visor for Claude Code: Image, SVG, HTML, Video & Audio Preview",
-  "description": "Image, SVG, HTML, video, audio and PDF preview for Claude Code. See what Claude reads, creates or sends you, live in a side panel: before/after compare, pick between variants, A/B audio takes, crisp pixel art. Works over Remote-SSH, in Cursor and VSCodium.",
-  "version": "0.3.0",
+  "description": "Image, SVG, HTML, video, audio and PDF preview for Claude Code, and the way back: paste screenshots to Claude over Remote-SSH, annotate images and send your notes. Live side panel with before/after, variants, A/B audio takes, crisp pixel art. Works in Cursor and VSCodium too.",
+  "version": "0.4.0",
   "publisher": "tato9689",
   "license": "MIT",
   "repository": {
@@ -51,7 +51,12 @@
     "cursor",
     "vscodium",
     "windsurf",
-    "audio preview"
+    "audio preview",
+    "paste image",
+    "paste screenshot",
+    "annotate",
+    "ssh",
+    "wsl"
   ],
   "extensionKind": [
     "workspace"
@@ -195,6 +200,18 @@
           "type": "boolean",
           "default": true,
           "description": "%config.askForReview%"
+        },
+        "visor.sendTo": {
+          "type": "string",
+          "enum": ["auto", "terminal", "chat", "clipboard"],
+          "enumDescriptions": ["%config.sendTo.auto%", "%config.sendTo.terminal%", "%config.sendTo.chat%", "%config.sendTo.clipboard%"],
+          "default": "auto",
+          "description": "%config.sendTo%"
+        },
+        "visor.saveFolder": {
+          "type": "string",
+          "default": ".visor",
+          "description": "%config.saveFolder%"
         }
       }
     }

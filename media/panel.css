@@ -103,3 +103,14 @@ button.wide { width: 100%; padding: 6px; }
   border-top: 0 solid color-mix(in srgb, var(--vscode-foreground) 35%, transparent); /* resto */
 }
 .wave[hidden] { display: none; }
+
+/* ---- capturas hacia Claude: arrastrar al panel ---- */
+#drophint { display: none; }
+body.dropping { min-height: 100vh; }
+body.dropping #drophint {
+  display: flex; align-items: center; justify-content: center; gap: 6px;
+  position: fixed; inset: 6px; z-index: 20;
+  border: 2px dashed var(--vscode-focusBorder); border-radius: 8px;
+  background: color-mix(in srgb, var(--vscode-sideBar-background) 85%, transparent);
+  font-weight: 600; pointer-events: none;
+}

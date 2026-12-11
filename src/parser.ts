@@ -11,8 +11,8 @@ export interface MediaEvent {
   data?: string;         // base64, si el historial trae la imagen
   mediaType?: string;    // p. ej. image/png
   tool: string;          // Read, Write, Edit, mcp__…
-  /** «sent»: Claude te lo ha mandado a propósito (SendUserFile). */
-  action: "read" | "write" | "sent";
+  /** «sent»: Claude te lo ha mandado a propósito (SendUserFile). «pasted»: se lo has pegado tú (chat o panel). */
+  action: "read" | "write" | "sent" | "pasted";
   /** Pie de foto que Claude puso al mandarlo. */
   caption?: string;
   timestamp?: string;
@@ -179,6 +179,18 @@ export class TranscriptParser {
     if (!Array.isArray(content)) return [];
     const out: MediaEvent[] = [];
     const timestamp = typeof d.timestamp === "string" ? d.timestamp : undefined;
+
+    // Imágenes que la persona ha pegado en el chat ([Image #N]): van sueltas en su mensaje, no en un tool_result.
+    // Claude Code solo las guarda en una carpeta temporal; aquí se enseñan y se pueden guardar como archivo.
+    if (d?.type === "user" && !d.isMeta) {
+      const pasted = content.filter((b: any) => b?.type === "image" && b.source?.type === "base64" && typeof b.source.data === "string");
+      const ids: unknown[] = Array.isArray(d.imagePasteIds) ? d.imagePasteIds : [];
+      const key = typeof d.uuid === "string" ? d.uuid : `${timestamp ?? "?"}:${this.stats.lines}`;
+      pasted.forEach((img: any, i: number) => {
+        const n = typeof ids[i] === "number" ? (ids[i] as number) : undefined;
+        out.push({ id: `paste:${key}#${i}`, kind: "image", data: img.source.data, mediaType: img.source.media_type, tool: "paste", action: "pasted", caption: n !== undefined ? `[Image #${n}]` : undefined, timestamp });
+      });
+    }
 
     for (const b of content) {
       if (!b || typeof b !== "object") continue;

@@ -13,16 +13,21 @@ See what Claude Code sees. **Image, SVG, HTML, video and audio preview for Claud
 
 Claude sees every picture it reads; you often don't, especially for files made from the terminal, on a remote server, or in formats the chat doesn't render (SVG, HTML, video, audio). Visor keeps all of it in one place, with history.
 
+And it works the other way too: **paste a screenshot into the panel and Claude gets it, even over Remote-SSH**, or mark up an image and send it back with your notes.
+
 ![Visor showing a before/after slider next to Claude Code's terminal](docs/screenshot-before-after.png)
 
 ![Demo](docs/demo.gif)
 
 ## Features
 
+- **Paste screenshots for Claude, also over Remote-SSH.** Press Ctrl+V on the panel (or drop an image on it): the image is saved on the machine where Claude runs, in the project's `.visor/` folder (it gets its own `.gitignore`), and its path is typed for Claude. No `scp`, no `/tmp` that disappears.
+- **Annotate and send back.** Draw boxes, arrows and numbers on any image, write a note for each one, and Claude gets an annotated copy plus every mark's position in pixels and your notes.
+- **Images you pasted into Claude's chat** (`[Image #N]`) show up in the panel, so you can see what you actually sent. *Save as file* keeps it in the project (Claude Code only stores it in a temporary folder) and copies its path.
 - **Live panel** with everything Claude reads or generates: images, SVG, HTML, video, audio and PDF. Includes files created from the terminal (image generators, scripts), by **MCP tools** (fal, Gemini and similar) and by **subagents**. Two Claude sessions in the same project are followed together.
 - **Files Claude sends you.** When Claude uses *SendUserFile* (Remote Control, cloud sessions), the files show up as *sent to you*, with Claude's caption.
 - **Before / after.** When Claude redoes an image, compare the old and new version with a slider or side by side. Older versions are kept automatically, even after the file is overwritten.
-- **Ask for a change.** The *Change* button (or right-click on a card) types the file path into Claude's terminal, so you only add what you want changed.
+- **Ask for a change.** The *Change* button (or right-click on a card) types the file path into Claude's terminal, so you only add what you want changed. Using the Claude Code extension's chat panel instead of the terminal? The path goes in as an @-mention (`visor.sendTo` lets you choose: terminal, chat or clipboard).
 - **Compare variants.** Select several images, see them in a grid and pick one: *"I'll keep this one"* is sent to Claude.
 - **Pixel art mode.** Small images (sprites, icons) are scaled up crisp, at whole-number zoom, over a transparency checkerboard.
 - **Audio takes, A/B.** Audio cards show the waveform and length. Select two or more takes and compare them: switching takes (click, or keys 1, 2, 3…) keeps the same second, so you really hear the difference. Pick one and Claude is told.
@@ -38,7 +43,7 @@ The extension runs next to Claude Code (on the remote host when you use Remote-S
 
 If the panel stays empty, open **Output → Visor**: it says which session it is following and what it found. When the current project has no session yet, the panel shows the latest one from another project and says so at the top.
 
-- No servers, no ports, no API keys. It only reads local files.
+- No servers, no ports, no API keys. It only reads local files, and only writes the images you paste or annotate (in `.visor/`, or the folder set in `visor.saveFolder`).
 - Copies of previous image versions are stored in the extension's own storage and cleaned up after 30 days.
 
 ## Install
@@ -51,10 +56,10 @@ When Claude Code runs on a remote host over Remote-SSH, install it there (VS Cod
 
 ## Status
 
-Early version (0.3.x). Feedback and issues welcome. If Visor is useful to you, a rating on the [Marketplace](https://marketplace.visualstudio.com/items?itemName=tato9689.visor-for-claude-code&ssr=false#review-details) or [Open VSX](https://open-vsx.org/extension/tato9689/visor-for-claude-code/reviews) (or a star on GitHub) is the best way to help other people find it. After a week of real use the extension asks once; set `visor.askForReview` to `false` to turn that off. Ideas for what Visor should do next: `…` menu in the panel → **Suggest an improvement**, or [open an idea on GitHub](https://github.com/tato9689/visor-claude-code-image-preview/issues/new?template=idea.yml).
+Early version (0.4.x). Feedback and issues welcome. If Visor is useful to you, a rating on the [Marketplace](https://marketplace.visualstudio.com/items?itemName=tato9689.visor-for-claude-code&ssr=false#review-details) or [Open VSX](https://open-vsx.org/extension/tato9689/visor-for-claude-code/reviews) (or a star on GitHub) is the best way to help other people find it. After a week of real use the extension asks once; set `visor.askForReview` to `false` to turn that off. Ideas for what Visor should do next: `…` menu in the panel → **Suggest an improvement**, or [open an idea on GitHub](https://github.com/tato9689/visor-claude-code-image-preview/issues/new?template=idea.yml).
 
 Icons: [Codicons](https://github.com/microsoft/vscode-codicons) by Microsoft, CC BY 4.0.
 
 ---
 
-**En español:** panel lateral para VS Code que enseña en vivo las imágenes, SVG, HTML, vídeos, audios y PDF que Claude Code lee, genera o te manda, también por Remote-SSH. Compara antes/después, elige entre variantes, compara tomas de audio A/B, pide cambios con un clic y ve el pixel art nítido.
+**En español:** panel lateral para VS Code que enseña en vivo las imágenes, SVG, HTML, vídeos, audios y PDF que Claude Code lee, genera o te manda, también por Remote-SSH. Compara antes/después, elige entre variantes, compara tomas de audio A/B, pide cambios con un clic y ve el pixel art nítido. Y al revés: pega una captura en el panel (también por Remote-SSH) o anota una imagen, y le llega a Claude con tus notas.

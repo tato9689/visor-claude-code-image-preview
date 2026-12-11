@@ -189,7 +189,7 @@
     head.append(name);
     if (item.sub) head.append(el("span", "badge", T.subagent));
     if (item.versions) head.append(el("span", "badge", "v" + item.versions.length));
-    const verb = item.action === "sent" ? T.sent : item.action === "write" ? T.written : T.read;
+    const verb = item.action === "sent" ? T.sent : item.action === "pasted" ? T.pasted : item.action === "write" ? T.written : T.read;
     const meta = el("span", "meta", verb + " · " + time(item.timestamp));
     head.append(meta);
     c.append(head);
@@ -248,10 +248,19 @@
       c.append(el("div", "missing", item.missingText || T.fileGone));
     }
 
+    if (item.canSave) {
+      // Imagen pegada en el chat de Claude: solo existe en el historial. Se guarda como archivo y la tarjeta pasa a ser normal.
+      const actions = el("div", "actions");
+      actions.append(button("save", T.saveFile, T.saveFileTip, () => vscode.postMessage({ type: "savePasted", id: item.id }), "primary"));
+      if (item.src) actions.append(button("pencil", T.annotate, T.annotateTip, () => openAnnotate(item)));
+      c.append(actions);
+    }
+
     if (item.path) {
       const actions = el("div", "actions");
       const post = (type) => () => vscode.postMessage({ type, path: item.path });
       actions.append(button("edit", T.change, T.changeTip, post("ask"), "primary"));
+      if (isPicture(item) && item.src) actions.append(button("pencil", T.annotate, T.annotateTip, () => openAnnotate(item)));
       if (item.versions) actions.append(button("diff", T.beforeAfter, T.beforeAfterTip, () => openCompare(item)));
       if (item.kind === "video" && item.src) {
         const snd = button("unmute", T.sound, T.soundTip, () => withSound(item, c, snd));
@@ -372,6 +381,75 @@
   const openImage = (item) => vscode.postMessage({ type: "view", mode: "image", item });
   const openCompare = (item) => vscode.postMessage({ type: "view", mode: "compare", item });
   const openGrid = (items) => vscode.postMessage({ type: "view", mode: "grid", items });
+  const openAnnotate = (item) => vscode.postMessage({ type: "view", mode: "annotate", item });
+
+  // ---------- capturas hacia Claude: Ctrl+V o arrastrar al panel ----------
+
+  const IMAGE_TYPES = /^image\/(png|jpeg|gif|webp|bmp)$/;
+
+  /** Cada imagen va a la extensión, que la guarda en el servidor (también por Remote-SSH) y escribe su ruta para Claude. */
+  function upload(files) {
+    const ok = files.filter((f) => IMAGE_TYPES.test(f.type));
+    const bad = files.filter((f) => !IMAGE_TYPES.test(f.type));
+    if (bad.length) vscode.postMessage({ type: "uploadRejected", names: bad.map((f) => f.name || f.type || "?").join(", ") });
+    for (const f of ok) {
+      const r = new FileReader();
+      r.onload = () => vscode.postMessage({ type: "upload", name: f.name || "", data: r.result });
+      r.onerror = () => (status.textContent = T.uploadFailed);
+      r.readAsDataURL(f);
+    }
+    if (ok.length) status.textContent = "";
+    return ok.length;
+  }
+
+  document.addEventListener("paste", (ev) => {
+    const files = [...((ev.clipboardData && ev.clipboardData.files) || [])];
+    // Texto pegado en el buscador: lo normal.
+    if (!files.length) return;
+    ev.preventDefault();
+    upload(files);
+  });
+
+  const hasFiles = (ev) => ev.dataTransfer && [...ev.dataTransfer.types].includes("Files");
+  let dragDepth = 0;
+  document.addEventListener("dragenter", (ev) => {
+    if (!hasFiles(ev)) return;
+    dragDepth++;
+    document.body.classList.add("dropping");
+  });
+  document.addEventListener("dragleave", () => {
+    if (--dragDepth <= 0) {
+      dragDepth = 0;
+      document.body.classList.remove("dropping");
+    }
+  });
+  document.addEventListener("dragover", (ev) => {
+    if (!hasFiles(ev)) return;
+    ev.preventDefault();
+    ev.dataTransfer.dropEffect = "copy";
+  });
+  document.addEventListener("drop", (ev) => {
+    dragDepth = 0;
+    document.body.classList.remove("dropping");
+    if (!hasFiles(ev)) return;
+    ev.preventDefault();
+    upload([...ev.dataTransfer.files]);
+  });
+
+  /** Botón de la barra: lee el portapapeles si el webview lo permite; si no, explica Ctrl+V. */
+  $("pasteBtn").onclick = async () => {
+    try {
+      const files = [];
+      for (const it of await navigator.clipboard.read()) {
+        const type = it.types.find((x) => IMAGE_TYPES.test(x));
+        if (type) files.push(new File([await it.getType(type)], "image." + type.split("/")[1], { type }));
+      }
+      if (upload(files)) return;
+      status.textContent = T.noImageInClipboard;
+    } catch {
+      status.textContent = T.pasteHint;
+    }
+  };
 
   // ---------- vídeo con sonido ----------
 
@@ -430,6 +508,15 @@
       status.textContent = m.items.length ? "" : T.waiting;
     } else if (m.type === "add") {
       add(m.item, true);
+    } else if (m.type === "replace") {
+      // La imagen pegada en el chat ya es un archivo: su tarjeta se rehace con todas las acciones.
+      const c = cardById(m.id);
+      if (!c) return;
+      const fresh = card(m.item);
+      fresh.item = m.item;
+      if (m.item.path) byPath.set(m.item.path, fresh);
+      c.replaceWith(fresh);
+      applyFilter(fresh);
     } else if (m.type === "clear") {
       reset();
       status.textContent = T.cleared;
@@ -487,6 +574,21 @@
       if (m.action === "soundForce" && c) vscode.postMessage({ type: "withSound", id: c.item.id, path: c.item.path });
       if (m.action === "html" && c) c.querySelector("button.wide").click();
       if (m.action === "kind") [...$("kinds").children].find((b) => b.dataset.kind === m.value).click();
+      if (m.action === "annotate" && c) openAnnotate(c.item);
+      if (m.action === "savePasted") {
+        const p = [...list.children].find((x) => x.item && x.item.canSave);
+        if (p) p.querySelector(".actions button.primary").click();
+      }
+      if (m.action === "drop" || m.action === "pasteEvent") {
+        // Imagen sintética: la prueba no puede arrastrar desde el escritorio, pero sí pasar por el mismo código.
+        const bin = atob(m.data);
+        const bytes = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+        const dt = new DataTransfer();
+        dt.items.add(new File([bytes], m.name, { type: m.mime }));
+        if (m.action === "drop") document.body.dispatchEvent(new DragEvent("drop", { dataTransfer: dt, bubbles: true, cancelable: true }));
+        else document.body.dispatchEvent(new ClipboardEvent("paste", { clipboardData: dt, bubbles: true, cancelable: true }));
+      }
     } else if (m.type === "soundFailed") {
       const c = cardById(m.id);
       if (c) soundError(c, m.text ? T.soundFailed + ": " + m.text : T.soundFailed);

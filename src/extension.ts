@@ -11,6 +11,7 @@ import { VersionStore } from "./versions";
 import { inlineLocalAssets } from "./htmlAssets";
 import { reviewUrl, shouldAskForReview } from "./review";
 import { suggestUrl } from "./feedback";
+import { MAX_UPLOAD_BYTES, cleanMarks, decodeDataUrl, describeMark, ensureOutbox, oneLine, safeStem, sniffImage, stamp, writeUnique } from "./outbox";
 
 const t = vscode.l10n.t;
 
@@ -35,7 +36,7 @@ export function activate(ctx: vscode.ExtensionContext) {
     // Menú de clic derecho sobre una tarjeta: VS Code pasa el data-vscode-context de la tarjeta.
     vscode.commands.registerCommand("visor.askChange", (arg) => {
       const p = pathOf(arg);
-      if (p) sendToClaude(quotePath(p) + " ");
+      if (p) sendToClaude(quotePath(p) + " ", p);
     }),
     vscode.commands.registerCommand("visor.copyPath", (arg) => {
       const p = pathOf(arg);
@@ -137,7 +138,7 @@ class PreviewProvider implements vscode.WebviewViewProvider {
     return {
       session: this.mainFile,
       sources: [...this.sources.keys()],
-      items: this.items.map((e) => ({ kind: e.kind, path: e.path, sub: !!e.sub })),
+      items: this.items.map((e) => ({ id: e.id, kind: e.kind, path: e.path, sub: !!e.sub, action: e.action })),
       caps: this.caps,
       lastSound: this.lastSound,
       mediaState: this.mediaState,
@@ -146,8 +147,9 @@ class PreviewProvider implements vscode.WebviewViewProvider {
     };
   }
 
-  debugUi(msg: object) {
-    this.post({ type: "debug", ...msg });
+  debugUi(msg: any) {
+    if (msg?.target === "viewer") this.viewer?.webview.postMessage({ ...msg, type: "debugAnnot" });
+    else this.post({ type: "debug", ...msg });
   }
 
   private workspacePaths(): string[] {
@@ -330,12 +332,14 @@ class PreviewProvider implements vscode.WebviewViewProvider {
       id: e.id,
       kind: e.kind,
       path: e.path,
-      name: e.path ? path.basename(e.path) : t("(image without file)"),
+      name: e.path ? path.basename(e.path) : e.caption ?? t("(image without file)"),
       action: e.action,
       tool: e.tool,
       timestamp: e.timestamp,
       sub: !!e.sub,
-      caption: e.caption,
+      // En las imágenes pegadas en el chat, «[Image #N]» ya es el nombre.
+      caption: e.action === "pasted" && !e.path ? undefined : e.caption,
+      canSave: e.action === "pasted" && !e.path && !!e.data,
       src,
       size,
       versions: versions.length > 1 ? versions : undefined,
@@ -367,10 +371,19 @@ class PreviewProvider implements vscode.WebviewViewProvider {
         if (p) openHtmlPanel(p);
         break;
       case "ask":
-        if (p) sendToClaude(quotePath(p) + " ");
+        if (p) sendToClaude(quotePath(p) + " ", p);
         break;
       case "pick":
         if (p) sendToClaude(t("Keep this one: {0}", quotePath(p)));
+        break;
+      case "upload":
+        this.saveUpload(m);
+        break;
+      case "uploadRejected":
+        vscode.window.showWarningMessage(t("Visor only sends images to Claude (PNG, JPEG, GIF, WebP or BMP). Skipped: {0}", oneLine(m.names, 300)));
+        break;
+      case "savePasted":
+        if (typeof m.id === "string") this.savePasted(m.id);
         break;
       case "withSound":
         if (p && typeof m.id === "string") void this.withSound(m.id, p); // withSound captura sus propios errores
@@ -475,11 +488,112 @@ class PreviewProvider implements vscode.WebviewViewProvider {
   }
 
   private viewer?: vscode.WebviewPanel;
+  private viewerMsg?: unknown; // lo último que se pidió enseñar: si la pestaña se recarga, lo vuelve a pedir
+
+  // ---------- de la persona a Claude ----------
+
+  /** Carpeta de lo que se le manda a Claude: «.visor» en el proyecto; sin proyecto abierto, en la carpeta temporal. */
+  private outboxDir(): string {
+    const rel = vscode.workspace.getConfiguration("visor").get<string>("saveFolder", ".visor") || ".visor";
+    const ws = this.workspacePaths()[0];
+    if (path.isAbsolute(rel)) return rel;
+    return ws ? path.join(ws, rel) : path.join(os.tmpdir(), "visor");
+  }
+
+  /** Una imagen nueva hecha por Visor (captura, copia anotada) sale arriba del todo en el panel. */
+  private showOwn(file: string) {
+    this.emit([{ id: `own:${file}:${Date.now()}`, kind: "image", path: file, tool: "Visor", action: "pasted", timestamp: new Date().toISOString() }]);
+  }
+
+  /** Captura pegada (Ctrl+V) o arrastrada al panel: se guarda en el servidor y su ruta va a Claude. */
+  private saveUpload(m: any) {
+    const bytes = decodeDataUrl(m?.data);
+    const ext = bytes && sniffImage(bytes);
+    if (!bytes || !ext) {
+      vscode.window.showWarningMessage(t("Visor only sends images to Claude (PNG, JPEG, GIF, WebP or BMP). Skipped: {0}", oneLine(m?.name, 120) || "?"));
+      return;
+    }
+    if (bytes.length > MAX_UPLOAD_BYTES) {
+      vscode.window.showWarningMessage(t("That image is too big to send ({0} MB; the limit is {1} MB).", Math.round(bytes.length / 1048576), MAX_UPLOAD_BYTES / 1048576));
+      return;
+    }
+    try {
+      // El portapapeles las llama todas «image.png»: entonces mejor «screenshot» y la hora.
+      const given = typeof m.name === "string" && !/^image\.(png|jpe?g|gif|webp|bmp)$/i.test(m.name) ? safeStem(m.name) : "screenshot";
+      const file = writeUnique(ensureOutbox(this.outboxDir()), `${given}-${stamp()}`, ext, bytes);
+      this.log(`Saved ${bytes.length} bytes from the panel to ${file}`);
+      this.showOwn(file);
+      sendToClaude(quotePath(file) + " ", file);
+    } catch (err) {
+      this.log(`Couldn't save the image: ${(err as Error).message}`);
+      vscode.window.showErrorMessage(t("Couldn't save the image: {0}", (err as Error).message));
+    }
+  }
+
+  /** Imagen pegada en el chat de Claude ([Image #N]): Claude Code solo la guarda en una carpeta temporal. Se guarda como archivo y la tarjeta pasa a ser normal. */
+  private savePasted(id: string) {
+    const e = this.items.find((x) => x.id === id);
+    if (!e?.data) return;
+    try {
+      const bytes = Buffer.from(e.data, "base64");
+      const ext = sniffImage(bytes) ?? "png";
+      const n = /#(\d+)/.exec(e.caption ?? "")?.[1];
+      e.path = writeUnique(ensureOutbox(this.outboxDir()), `${n ? "image-" + n : "pasted"}-${stamp()}`, ext, bytes);
+      this.log(`Saved pasted image ${e.caption ?? id} to ${e.path}`);
+      this.post({ type: "replace", id, item: this.safeView(e) });
+      copyPath(e.path);
+    } catch (err) {
+      vscode.window.showErrorMessage(t("Couldn't save the image: {0}", (err as Error).message));
+    }
+  }
+
+  /**
+   * El lienzo del visor no puede exportar una imagen servida desde el disco (otro origen): para anotarla se le pasa
+   * como data:. Solo imágenes que están en el panel, no cualquier ruta.
+   */
+  private annotateSrc(r: any): string | undefined {
+    const p = typeof r?.path === "string" ? r.path : undefined;
+    if (!p || !this.items.some((e) => e.path === p)) return undefined;
+    const got = readMedia(p);
+    if (!got.bytes) return undefined;
+    const mime = kindFromPath(p) === "svg" ? "image/svg+xml" : mimeFromPath(p);
+    return `data:${mime};base64,${got.bytes.toString("base64")}`;
+  }
+
+  /** Copia anotada: se guarda junto a las capturas y a Claude le llega la ruta con cada marca, su posición y su nota. */
+  private async saveAnnotated(r: any): Promise<boolean> {
+    const bytes = decodeDataUrl(r?.png);
+    const w = Number(r?.w);
+    const h = Number(r?.h);
+    if (!bytes || sniffImage(bytes) !== "png" || bytes.length > MAX_UPLOAD_BYTES || !(w > 0 && h > 0)) {
+      vscode.window.showErrorMessage(t("Couldn't save the image: {0}", "invalid image"));
+      return false;
+    }
+    const source = typeof r.path === "string" ? r.path : undefined;
+    const marks = cleanMarks(r.marks, w, h);
+    const note = oneLine(r.note, 2000);
+    try {
+      const file = writeUnique(ensureOutbox(this.outboxDir()), `${safeStem(source ? path.basename(source) : String(r.name ?? ""))}-notes-${stamp()}`, "png", bytes);
+      this.log(`Saved annotated copy (${marks.length} marks) to ${file}`);
+      this.showOwn(file);
+      const words = { box: t("box"), arrow: t("arrow"), pin: t("point") };
+      const of = source ? quotePath(source) : oneLine(r.name, 80).replace(/['"`$\\]/g, "");
+      let text = quotePath(file) + " " + t("Annotated copy of {0} ({1} px).", of, `${Math.round(w)}×${Math.round(h)}`);
+      if (marks.length) text += " " + marks.map((m) => describeMark(m, words)).join("; ") + ".";
+      if (note) text += " " + note;
+      sendToClaude(text + " ", file);
+      return true;
+    } catch (err) {
+      vscode.window.showErrorMessage(t("Couldn't save the image: {0}", (err as Error).message));
+      return false;
+    }
+  }
 
   /** Visor grande en una pestaña del editor; se reutiliza la misma pestaña. */
   private showInViewer(m: any) {
-    const title = m.mode === "grid" ? t("Compare variants") : m.mode === "compare" ? t("Before / after · {0}", m.item?.name ?? "") : m.item?.name ?? "Visor";
+    const title = m.mode === "annotate" ? t("Annotate · {0}", m.item?.name ?? "") : m.mode === "grid" ? t("Compare variants") : m.mode === "compare" ? t("Before / after · {0}", m.item?.name ?? "") : m.item?.name ?? "Visor";
     const msg = { type: m.mode, item: m.item, items: m.items };
+    this.viewerMsg = msg;
     if (this.viewer) {
       this.viewer.title = title;
       this.viewer.reveal(vscode.ViewColumn.Active, false);
@@ -503,8 +617,10 @@ class PreviewProvider implements vscode.WebviewViewProvider {
 <body data-i18n="${escapeHtml(JSON.stringify(viewerStrings()))}"><div id="viewer-bar"></div><div id="viewer-body"></div>
 <script nonce="${nonce}" src="${media("viewer.js")}"></script></body></html>`;
     panel.webview.onDidReceiveMessage((r) => {
-      if (r?.type === "viewerReady") panel.webview.postMessage(msg);
+      if (r?.type === "viewerReady") panel.webview.postMessage(this.viewerMsg);
       else if (r?.type === "pick" && typeof r.path === "string") sendToClaude(t("Keep this one: {0}", quotePath(r.path)));
+      else if (r?.type === "annotateSrc") panel.webview.postMessage({ type: "annotateSrc", id: r.id, src: this.annotateSrc(r) });
+      else if (r?.type === "annotated") void this.saveAnnotated(r).then((ok) => panel.webview.postMessage({ type: "annotatedDone", ok }));
     });
     panel.onDidDispose(() => (this.viewer = undefined));
   }
@@ -529,33 +645,78 @@ class PreviewProvider implements vscode.WebviewViewProvider {
   <div class="row">
     <input id="search" type="search" placeholder="${escapeHtml(t("Search by name"))}">
     <button id="today" title="${escapeHtml(t("Only today's"))}"><i class="codicon codicon-calendar"></i> ${escapeHtml(t("Today"))}</button>
+    <button id="pasteBtn" title="${escapeHtml(t("Send an image to Claude: paste it here (Ctrl+V) or drop it on the panel"))}" aria-label="${escapeHtml(t("Send an image to Claude"))}"><i class="codicon codicon-cloud-upload"></i></button>
   </div>
   <div id="selbar" hidden><span id="selcount"></span><button id="compare" class="primary"><i class="codicon codicon-layout"></i> ${escapeHtml(t("Compare"))}</button><button id="selclear" title="${escapeHtml(t("Clear selection"))}"><i class="codicon codicon-close"></i></button></div>
 </div>
 <div id="notice" hidden></div><div id="status"></div><div id="list"></div>
+<div id="drophint"><i class="codicon codicon-cloud-upload"></i> ${escapeHtml(t("Drop an image to send it to Claude"))}</div>
 <script nonce="${nonce}" src="${media("panel.js")}"></script></body></html>`;
   }
 }
 
-/** Escribe en la terminal donde corre Claude, sin pulsar Enter: el usuario termina la frase. */
-function sendToClaude(text: string) {
+/**
+ * Le pasa un texto a Claude sin pulsar Enter: el usuario termina la frase.
+ * - Si hay una terminal «claude» (el CLI), se escribe ahí.
+ * - Si no, y está la extensión oficial (su panel de chat), la ruta entra como @-mención; si hay más texto, va al portapapeles.
+ * - Si no, la terminal activa (o la única); y si no hay ninguna, el portapapeles.
+ * `file`: la ruta de la que va el texto, para poder mencionarla en el chat oficial.
+ */
+async function sendToClaude(text: string, file?: string) {
   // Un salto de línea (u otro carácter de control) en un nombre de archivo equivaldría a pulsar Enter:
   // en una terminal normal podría ejecutar un comando. Esas rutas no se escriben nunca.
   if (/[\x00-\x1f\x7f]/.test(text)) {
     vscode.window.showWarningMessage(t("This file's path has odd characters (line breaks or control characters). For safety, I won't type it into the terminal."));
     return;
   }
+  const mode = vscode.workspace.getConfiguration("visor").get<string>("sendTo", "auto");
   const terms = vscode.window.terminals;
-  const term = terms.find((t) => /claude/i.test(t.name)) ?? vscode.window.activeTerminal ?? (terms.length === 1 ? terms[0] : undefined);
-  if (!term) {
-    vscode.env.clipboard.writeText(text);
-    vscode.window.showInformationMessage(t("Couldn't find Claude's terminal. The text is copied: paste it into the Claude chat."));
-    return;
+  const named = terms.find((x) => /claude/i.test(x.name));
+  if (mode === "clipboard") return toClipboard(text);
+  if (mode === "chat" || (mode === "auto" && !named && officialChat())) {
+    if (await toOfficialChat(text, file)) return;
+    if (mode === "chat") return toClipboard(text);
   }
+  const term = named ?? vscode.window.activeTerminal ?? (terms.length === 1 ? terms[0] : undefined);
+  if (!term) return toClipboard(text);
   term.show(false);
   term.sendText(text, false);
   // Si no es la de Claude, que se sepa dónde ha ido a parar.
   if (!/claude/i.test(term.name)) vscode.window.setStatusBarMessage(t("Typed into the “{0}” terminal (no terminal is named “claude”)", term.name), 6000);
+}
+
+function toClipboard(text: string) {
+  vscode.env.clipboard.writeText(text);
+  vscode.window.showInformationMessage(t("Couldn't find Claude's terminal. The text is copied: paste it into the Claude chat."));
+}
+
+/** ¿Está la extensión oficial de Claude Code (la del panel de chat) funcionando en este VS Code? */
+function officialChat(): boolean {
+  return !!vscode.extensions.getExtension("anthropic.claude-code")?.isActive;
+}
+
+/**
+ * Chat de la extensión oficial. Sus comandos no son una API pública: si fallan o cambian, se devuelve false y se usa otra vía.
+ * Solo una ruta → @-mención en su caja de texto. Ruta con más texto (notas, «me quedo con esta») → portapapeles y se enfoca su caja.
+ */
+async function toOfficialChat(text: string, file?: string): Promise<boolean> {
+  try {
+    const cmds = await vscode.commands.getCommands(true);
+    // Solo rutas del proyecto: las de fuera las rechaza con su propio aviso.
+    const inProject = !!file && !!vscode.workspace.getWorkspaceFolder(vscode.Uri.file(file));
+    if (file && inProject && text.trim() === quotePath(file) && cmds.includes("claude-vscode.addToChat")) {
+      await vscode.commands.executeCommand("claude-vscode.addToChat", vscode.Uri.file(file));
+      vscode.window.setStatusBarMessage(t("Added to Claude's chat"), 4000);
+      return true;
+    }
+    if (!cmds.includes("claude-vscode.focus")) return false;
+    await vscode.env.clipboard.writeText(text);
+    await vscode.commands.executeCommand("claude-vscode.focus");
+    vscode.window.showInformationMessage(t("Copied for Claude's chat: paste it there (Ctrl+V / Cmd+V) and finish the sentence."));
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -741,6 +902,14 @@ function panelStrings(): Record<string, string> {
     openPdf: t("Open PDF"),
     convert: t("Make playable"),
     convertTip: t("VS Code can't play this format: convert a copy with ffmpeg"),
+    pasted: t("pasted by you"),
+    saveFile: t("Save as file"),
+    saveFileTip: t("Claude Code only keeps pasted images in a temporary folder: save it in the project and copy its path"),
+    annotate: t("Annotate"),
+    annotateTip: t("Mark spots on the image and send it to Claude with your notes"),
+    uploadFailed: t("Couldn't read that image."),
+    noImageInClipboard: t("There's no image in the clipboard."),
+    pasteHint: t("Click the panel and press Ctrl+V (Cmd+V on Mac) to send a screenshot, or drop an image on it."),
   };
 }
 
@@ -765,5 +934,24 @@ function viewerStrings(): Record<string, string> {
     variants: t("{0} variants · click one to enlarge", "{0}"),
     takes: t("{0} takes · press 1, 2, 3… to switch at the same moment", "{0}"),
     notPlayable: t("can't be played here: use “Make playable” on its card first"),
+    annotate: t("Annotate"),
+    annotateTip: t("Mark spots on the image and send it to Claude with your notes"),
+    box: t("Box"),
+    arrow: t("Arrow"),
+    pin: t("Number"),
+    toolTip: t("Drag on the image to mark a spot"),
+    undo: t("Undo"),
+    clearMarks: t("Clear all"),
+    send: t("Send to Claude"),
+    sendTip: t("Saves an annotated copy and types its path and your notes for Claude (you press Enter)"),
+    markNote: t("What should Claude do here?"),
+    generalNote: t("Anything else for Claude? (optional)"),
+    annotHelp: t("Drag on the image to draw a box, an arrow or a number, then write a note for each one."),
+    sentOk: t("Sent. Finish the message in Claude's chat and press Enter."),
+    sendFailed: t("Couldn't send it: see the message from VS Code."),
+    loading: t("Loading…"),
+    cantAnnotate: t("Can't load this image to annotate it."),
+    back: t("Back"),
+    remove: t("Remove"),
   };
 }

@@ -178,6 +178,69 @@ exports.run = async function () {
   await shot("tomas-ab");
   await vscode.commands.executeCommand("workbench.action.closeActiveEditor");
 
+
+  // ---------- 0.4.0: de la persona a Claude ----------
+  const ui = (m) => vscode.commands.executeCommand("visor._ui", m);
+  const outbox = path.join(ws, ".visor");
+  const inOutbox = () => (fs.existsSync(outbox) ? fs.readdirSync(outbox).filter((f) => f !== ".gitignore") : []);
+  const waitTyped = async (re) => { for (let i = 0; i < 60 && !re.test(typed); i++) await sleep(100); return re.test(typed); };
+  await vscode.commands.executeCommand("workbench.view.extension.visor");
+  await sleep(800);
+  const small = (color) => execSync(`convert -size 40x30 xc:'${color}' png:-`).toString("base64");
+
+  // Arrastrar una captura al panel: se guarda en .visor/ (con su .gitignore) y la ruta va a Claude.
+  typed = "";
+  await ui({ action: "drop", name: "Captura de pantalla 2026.png", mime: "image/png", data: small("#3a6") });
+  check(await waitTyped(/\.visor\/Captura-de-pantalla-2026-\d{8}-\d{6}\.png $/), `arrastrar: escribe la ruta guardada (${JSON.stringify(typed)})`);
+  check(fs.readFileSync(path.join(outbox, ".gitignore"), "utf8").includes("*"), ".visor lleva su .gitignore");
+  check(fs.existsSync(typed.trim()), "la captura está en el disco del servidor");
+  for (let i = 0; i < 20 && !(await state()).items.some((it) => it.action === "pasted"); i++) await sleep(100);
+  check((await state()).items.some((it) => it.action === "pasted" && it.path === typed.trim()), "sale en el panel como «pegada por ti»");
+
+  // Ctrl+V con una imagen: el portapapeles la llama «image.png» → «screenshot-…».
+  typed = "";
+  await ui({ action: "pasteEvent", name: "image.png", mime: "image/png", data: small("#a36") });
+  check(await waitTyped(/\.visor\/screenshot-\d{8}-\d{6}\.png $/), `pegar: «screenshot-<hora>.png» (${JSON.stringify(typed)})`);
+
+  // Un archivo que no es imagen (aunque diga que lo es) no se guarda.
+  const before = inOutbox().length;
+  typed = "";
+  await ui({ action: "drop", name: "evil.png", mime: "image/png", data: Buffer.from("#!/bin/sh\necho hi\n").toString("base64") });
+  await ui({ action: "drop", name: "notes.txt", mime: "text/plain", data: Buffer.from("hola").toString("base64") });
+  await sleep(1200);
+  check(inOutbox().length === before && typed === "", "rechaza lo que no es una imagen de verdad");
+  await vscode.commands.executeCommand("notifications.clearAll");
+  await shot("capturas-pegadas");
+
+  // Imagen pegada en el chat de Claude ([Image #1]): sale en el panel y se puede guardar como archivo.
+  fs.appendFileSync(session, line({ type: "user", uuid: "paste-1", timestamp: ts(), imagePasteIds: [1],
+    message: { role: "user", content: [{ type: "text", text: "[Image #1] fix this" }, { type: "image", source: { type: "base64", media_type: "image/png", data: small("#36a") } }] } }));
+  for (let i = 0; i < 40 && !(await state()).items.some((it) => it.id === "paste:paste-1#0"); i++) await sleep(100);
+  check((await state()).items.some((it) => it.id === "paste:paste-1#0" && !it.path), "la imagen pegada en el chat sale en el panel");
+  await shot("imagen-del-chat");
+  await ui({ action: "savePasted" });
+  for (let i = 0; i < 40 && !inOutbox().some((f) => /^image-1-/.test(f)); i++) await sleep(100);
+  check(inOutbox().some((f) => /^image-1-\d{8}-\d{6}\.png$/.test(f)), "«Guardar como archivo» la deja en .visor/image-1-….png");
+  check(!!(await state()).items.find((it) => it.id === "paste:paste-1#0").path, "la tarjeta pasa a tener ruta");
+
+  // Anotar la foto (480×320) y mandarla con notas.
+  await ui({ action: "annotate", path: foto });
+  for (let i = 0; i < 30 && !labels().some((l) => /^(Annotate|Anotar) · /.test(l)); i++) await sleep(200);
+  check(labels().some((l) => /^(Annotate|Anotar) · photo\.jpg$/.test(l)), "abre el editor de anotaciones");
+  await sleep(1500);
+  typed = "";
+  await ui({ target: "viewer", marks: [{ kind: "box", at: [20, 20, 200, 120], note: "make it bigger" }, { kind: "arrow", at: [400, 300, 300, 200] }, { kind: "pin", at: [300, 200], note: "here" }], note: "and a bit darker" });
+  check(await waitTyped(/notes-/), "manda la copia anotada");
+  console.log("  texto para Claude:", typed);
+  check(/\.visor\/photo-notes-\d{8}-\d{6}\.png .+ \(480×320 px\)\. 1 \(\w+ 20,20–200,120\): make it bigger; 2 \(\w+ 400,300 → 300,200\); 3 \(\w+ 300,200\): here\. and a bit darker $/.test(typed), "con cada marca, su posición y su nota");
+  const annotated = typed.split(" ")[0];
+  check(execSync(`identify -format %wx%h "${annotated}"`).toString() === "480x320", "la copia anotada tiene el tamaño de la original");
+  const red = execSync(`convert "${annotated}" -format "%[pixel:p{110,20}]" info:`).toString();
+  check(/srgba?\((2[0-9]{2}|1[89][0-9]),\s*[0-9]{1,2},/.test(red), `la marca está dibujada en la imagen (${red})`);
+  await shot("anotada");
+  if (shotDir) fs.copyFileSync(annotated, path.join(shotDir, "copia-anotada.png"));
+  await vscode.commands.executeCommand("workbench.action.closeActiveEditor");
+
   const cmds = await vscode.commands.getCommands(true);
   for (const c of ["visor.clear", "visor.togglePause", "visor.askChange", "visor.suggest"]) check(cmds.includes(c), "comando " + c);
   console.log("E2E OK");

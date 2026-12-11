@@ -96,6 +96,8 @@
         }),
         pixBtn,
         label,
+        el("span", "spacer"),
+        button("pencil", T.annotate, T.annotateTip, () => openAnnotate(item), "primary"),
       ],
       wrap,
     );
@@ -285,16 +287,281 @@
     showViewer([el("span", "zoomlabel", T.variants.replace("{0}", items.length))], grid);
   }
 
+
+  // ---------- anotar → Claude ----------
+
+  const MARK_COLOR = "#e5484d";
+  let annotSeq = 0; // para emparejar la respuesta «annotateSrc» con la petición vigente
+
+  /** Pide la imagen como data: (el lienzo no puede exportar una imagen servida desde el disco) y abre el editor de marcas. */
+  function openAnnotate(item) {
+    const id = ++annotSeq;
+    showViewer([el("span", "zoomlabel", T.loading)], el("div", "zoom"));
+    if (item.src && item.src.startsWith("data:")) return annotate(item, item.src);
+    pendingAnnot = { id, item };
+    vscode.postMessage({ type: "annotateSrc", id, path: item.path });
+  }
+  let pendingAnnot = null;
+
+  /** Dibuja las marcas sobre un contexto 2D. f: escala de la imagen a la pantalla; lw: grosor en píxeles de pantalla. */
+  function drawMarks(g, marks, f, lw) {
+    g.lineWidth = lw;
+    g.strokeStyle = MARK_COLOR;
+    g.fillStyle = MARK_COLOR;
+    g.lineCap = "round";
+    g.lineJoin = "round";
+    const r = Math.max(9, lw * 3.2);
+    for (const m of marks) {
+      const p = m.at.map((v) => v * f);
+      let bx, by; // dónde va el número
+      if (m.kind === "box") {
+        g.strokeRect(Math.min(p[0], p[2]), Math.min(p[1], p[3]), Math.abs(p[2] - p[0]), Math.abs(p[3] - p[1]));
+        bx = Math.min(p[0], p[2]);
+        by = Math.min(p[1], p[3]);
+      } else if (m.kind === "arrow") {
+        const ang = Math.atan2(p[3] - p[1], p[2] - p[0]);
+        const head = lw * 4 + 8;
+        g.beginPath();
+        g.moveTo(p[0], p[1]);
+        g.lineTo(p[2], p[3]);
+        g.moveTo(p[2], p[3]);
+        g.lineTo(p[2] - head * Math.cos(ang - 0.45), p[3] - head * Math.sin(ang - 0.45));
+        g.moveTo(p[2], p[3]);
+        g.lineTo(p[2] - head * Math.cos(ang + 0.45), p[3] - head * Math.sin(ang + 0.45));
+        g.stroke();
+        bx = p[0];
+        by = p[1];
+      } else {
+        bx = p[0];
+        by = p[1];
+      }
+      g.beginPath();
+      g.arc(bx, by, r, 0, Math.PI * 2);
+      g.fillStyle = MARK_COLOR;
+      g.fill();
+      g.lineWidth = Math.max(1.5, lw / 2);
+      g.strokeStyle = "#fff";
+      g.stroke();
+      g.lineWidth = lw;
+      g.strokeStyle = MARK_COLOR;
+      g.fillStyle = "#fff";
+      g.font = "bold " + Math.round(r * 1.15) + "px sans-serif";
+      g.textAlign = "center";
+      g.textBaseline = "middle";
+      g.fillText(String(m.n), bx, by + 1);
+      g.fillStyle = MARK_COLOR;
+    }
+  }
+
+  function annotate(item, src) {
+    const marks = []; // { n, kind, at: [...] en píxeles de la imagen, note }
+    let tool = "box";
+    let draft = null;
+    const wrap = el("div", "annot");
+    const stage = el("div", "annot-stage");
+    const img = el("img", "checker");
+    img.src = src;
+    const layer = el("canvas", "annot-layer");
+    stage.append(img, layer);
+    const side = el("div", "annot-side");
+    const help = el("p", "annot-help", T.annotHelp);
+    const notes = el("div", "annot-notes");
+    const general = el("textarea", "annot-general");
+    general.placeholder = T.generalNote;
+    general.rows = 3;
+    const status = el("p", "annot-status");
+    const sendBtn = button("send", T.send, T.sendTip, () => send(), "primary");
+    side.append(help, notes, general, sendBtn, status);
+    wrap.append(stage, side);
+
+    let f = 1; // escala imagen → pantalla
+    let nw = 0;
+    let nh = 0;
+    let pixel = false;
+    function layout() {
+      nw = img.naturalWidth || 1024;
+      nh = img.naturalHeight || 768;
+      const narrow = window.innerWidth <= 700; // las notas van debajo de la imagen
+      const availW = Math.max(200, wrap.clientWidth - (narrow ? 24 : side.offsetWidth + 40));
+      const availH = Math.max(200, window.innerHeight - 70);
+      const fit = Math.min(availW / nw, availH / nh);
+      pixel = nw <= PIXEL_MAX && nh <= PIXEL_MAX;
+      f = pixel && fit >= 1 ? Math.floor(fit) : Math.min(fit, 1);
+      img.classList.toggle("pixel", pixel);
+      img.style.width = layer.style.width = nw * f + "px";
+      img.style.height = layer.style.height = nh * f + "px";
+      layer.width = Math.round(nw * f * devicePixelRatio);
+      layer.height = Math.round(nh * f * devicePixelRatio);
+      paint();
+    }
+    function paint() {
+      const g = layer.getContext("2d");
+      g.setTransform(devicePixelRatio, 0, 0, devicePixelRatio, 0, 0);
+      g.clearRect(0, 0, layer.width, layer.height);
+      drawMarks(g, draft ? [...marks, draft] : marks, f, 3);
+    }
+    function renumber() {
+      marks.forEach((m, i) => (m.n = i + 1));
+      notes.replaceChildren(
+        ...marks.map((m) => {
+          const row = el("div", "annot-row");
+          const input = el("input");
+          input.value = m.note || "";
+          input.placeholder = T.markNote;
+          input.oninput = () => (m.note = input.value);
+          input.onkeydown = (ev) => {
+            if (ev.key === "Enter" && !ev.ctrlKey && !ev.metaKey) general.focus();
+          };
+          m.input = input;
+          row.append(el("span", "num", String(m.n)), input, button("close", "", T.remove, () => {
+            marks.splice(marks.indexOf(m), 1);
+            renumber();
+          }));
+          return row;
+        }),
+      );
+      sendBtn.disabled = !marks.length && !general.value.trim();
+      paint();
+    }
+    general.oninput = () => (sendBtn.disabled = !marks.length && !general.value.trim());
+    sendBtn.disabled = true;
+
+    const toImage = (ev) => {
+      const r = layer.getBoundingClientRect();
+      return [Math.max(0, Math.min(nw, (ev.clientX - r.left) / f)), Math.max(0, Math.min(nh, (ev.clientY - r.top) / f))];
+    };
+    layer.onpointerdown = (ev) => {
+      if (ev.button !== 0) return;
+      const [x, y] = toImage(ev);
+      draft = { n: marks.length + 1, kind: tool, at: tool === "pin" ? [x, y] : [x, y, x, y] };
+      layer.setPointerCapture(ev.pointerId);
+      paint();
+    };
+    layer.onpointermove = (ev) => {
+      if (!draft || draft.kind === "pin") return;
+      const [x, y] = toImage(ev);
+      draft.at[2] = x;
+      draft.at[3] = y;
+      paint();
+    };
+    layer.onpointerup = () => {
+      if (!draft) return;
+      const d = draft;
+      draft = null;
+      // Un clic sin arrastrar con la caja o la flecha: se entiende como «aquí» (número).
+      if (d.kind !== "pin" && Math.hypot((d.at[2] - d.at[0]) * f, (d.at[3] - d.at[1]) * f) < 6) {
+        d.kind = "pin";
+        d.at = d.at.slice(0, 2);
+      }
+      marks.push(d);
+      renumber();
+      d.input && d.input.focus();
+    };
+
+    const tools = {};
+    const toolBtn = (kind, iconName, label) => {
+      const b = button(iconName, label, T.toolTip, () => {
+        tool = kind;
+        for (const k in tools) tools[k].classList.toggle("on", k === kind);
+      });
+      tools[kind] = b;
+      return b;
+    };
+    const bar = [
+      toolBtn("box", "primitive-square", T.box),
+      toolBtn("arrow", "arrow-right", T.arrow),
+      toolBtn("pin", "location", T.pin),
+      button("discard", "", T.undo, () => {
+        marks.pop();
+        renumber();
+      }),
+      button("trash", "", T.clearMarks, () => {
+        marks.length = 0;
+        renumber();
+      }),
+      el("span", "spacer"),
+      button("arrow-left", T.back, "", () => openImage(item)),
+    ];
+    tools.box.classList.add("on");
+
+    function send() {
+      if (!nw || sendBtn.disabled) return;
+      // Copia a tamaño real: la imagen con las marcas encima, gruesas en proporción a la imagen.
+      const out = document.createElement("canvas");
+      out.width = nw;
+      out.height = nh;
+      const g = out.getContext("2d");
+      g.imageSmoothingEnabled = !pixel;
+      g.drawImage(img, 0, 0, nw, nh);
+      drawMarks(g, marks, 1, Math.max(3, Math.round(Math.max(nw, nh) / 320)));
+      let png;
+      try {
+        png = out.toDataURL("image/png");
+      } catch (err) {
+        status.textContent = T.cantAnnotate;
+        return;
+      }
+      sendBtn.disabled = true;
+      status.textContent = T.loading;
+      vscode.postMessage({
+        type: "annotated", png, w: nw, h: nh, path: item.path, name: item.name, note: general.value,
+        marks: marks.map((m) => ({ kind: m.kind, at: m.at, note: m.note || "" })),
+      });
+    }
+    onAnnotDone = (ok) => {
+      status.textContent = ok ? T.sentOk : T.sendFailed;
+      sendBtn.disabled = false;
+    };
+    onKey = (ev) => {
+      const typing = ev.target && (ev.target.tagName === "INPUT" || ev.target.tagName === "TEXTAREA");
+      if ((ev.ctrlKey || ev.metaKey) && ev.key === "Enter") return send();
+      if (!typing && (ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === "z") {
+        ev.preventDefault();
+        marks.pop();
+        renumber();
+      }
+    };
+    img.onload = layout;
+    img.onerror = () => showViewer([button("arrow-left", T.back, "", () => openImage(item))], el("p", "annot-help", T.cantAnnotate));
+    redraw = layout;
+    showViewer(bar, wrap);
+    if (img.complete && img.naturalWidth) layout();
+    // Para la prueba automática.
+    window.__annot = { marks, general, send, renumber };
+  }
+  let onAnnotDone = null;
+
   window.addEventListener("resize", () => redraw && redraw());
   window.addEventListener("keydown", (ev) => onKey && onKey(ev));
 
   window.addEventListener("message", (ev) => {
     const m = ev.data;
+    // Respuestas a peticiones del propio visor: no cambian de vista.
+    if (m.type === "annotateSrc") {
+      if (!pendingAnnot || pendingAnnot.id !== m.id) return;
+      const it = pendingAnnot.item;
+      pendingAnnot = null;
+      if (m.src) annotate(it, m.src);
+      else showViewer([button("arrow-left", T.back, "", () => openImage(it))], el("p", "annot-help", T.cantAnnotate));
+      return;
+    }
+    if (m.type === "annotatedDone") return onAnnotDone && onAnnotDone(m.ok);
+    if (m.type === "debugAnnot" && window.__annot) {
+      // La prueba automática dibuja marcas sin ratón.
+      const a = window.__annot;
+      for (const mk of m.marks) a.marks.push({ n: a.marks.length + 1, ...mk });
+      a.renumber();
+      a.general.value = m.note || "";
+      a.general.oninput();
+      a.send();
+      return;
+    }
     redraw = null;
     onKey = null;
     if (m.type === "image") openImage(m.item);
     else if (m.type === "compare") openCompare(m.item);
     else if (m.type === "grid") openGrid(m.items);
+    else if (m.type === "annotate") openAnnotate(m.item);
   });
   vscode.postMessage({ type: "viewerReady" });
 })();

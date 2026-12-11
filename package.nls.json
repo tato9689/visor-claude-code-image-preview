@@ -9,5 +9,11 @@
   "command._ui.title": "Open viewer (tests)",
   "view.panel.name": "Previews",
   "config.maxItems": "How many previews to load from the session history when the panel opens.",
-  "config.askForReview": "Ask once, after a week of real use, for a rating. Turn off to never be asked."
+  "config.askForReview": "Ask once, after a week of real use, for a rating. Turn off to never be asked.",
+  "config.sendTo": "Where Visor types paths and notes for Claude (Change, Keep this one, screenshots, annotations).",
+  "config.sendTo.auto": "The terminal named “claude”; if there is none and the Claude Code extension is running, its chat panel; otherwise the active terminal, or the clipboard.",
+  "config.sendTo.terminal": "Always a terminal: the one named “claude”, or the active one.",
+  "config.sendTo.chat": "The chat panel of the Claude Code extension (the path as an @-mention; longer text through the clipboard).",
+  "config.sendTo.clipboard": "Only copy it: you paste it wherever you like.",
+  "config.saveFolder": "Folder for the screenshots you paste or drop on the panel and for annotated copies. Relative to the project (it gets its own .gitignore) or an absolute path."
 }
