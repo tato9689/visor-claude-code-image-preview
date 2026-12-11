@@ -437,7 +437,7 @@ class PreviewProvider implements vscode.WebviewViewProvider {
       this.log(`Couldn't make ${file} playable: ${String(err?.message ?? err)}`);
       this.post({ type: "soundFailed", id, text: detail });
       if (noFfmpeg) return this.noFfmpeg(file);
-      if (!gone) vscode.window.showErrorMessage(t("Couldn't prepare the sound: {0}", detail));
+      if (!gone) vscode.window.showErrorMessage(t("Couldn't prepare the sound: {0}", plainName(detail, 300)));
     }
   }
 
@@ -529,7 +529,7 @@ class PreviewProvider implements vscode.WebviewViewProvider {
     if (!ignoresAll(dir) && !this.warnedIgnore.has(dir)) {
       this.warnedIgnore.add(dir);
       this.log(`${dir}/.gitignore doesn't ignore everything`);
-      vscode.window.showWarningMessage(t("{0} has its own .gitignore that doesn't ignore everything: the images you send to Claude could end up in a commit.", dir));
+      vscode.window.showWarningMessage(t("{0} has its own .gitignore that doesn't ignore everything: the images you send to Claude could end up in a commit.", plainName(dir, 300)));
     }
     return { dir, temp: false };
   }
@@ -576,7 +576,7 @@ class PreviewProvider implements vscode.WebviewViewProvider {
         saved.push(file);
       } catch (err) {
         this.log(`Couldn't save ${name}: ${(err as Error).message}`);
-        vscode.window.showErrorMessage(t("Couldn't save the image: {0}", (err as Error).message));
+        vscode.window.showErrorMessage(t("Couldn't save the image: {0}", plainName((err as Error).message, 300)));
         break; // la carpeta falla igual para las demás
       }
     }
@@ -601,7 +601,7 @@ class PreviewProvider implements vscode.WebviewViewProvider {
       e.path = this.writeOwn(`${n ? "image-" + n : "pasted"}-${stamp()}`, ext, bytes);
     } catch (err) {
       this.log(`Couldn't save pasted image ${e.caption ?? id}: ${(err as Error).message}`);
-      vscode.window.showErrorMessage(t("Couldn't save the image: {0}", (err as Error).message));
+      vscode.window.showErrorMessage(t("Couldn't save the image: {0}", plainName((err as Error).message, 300)));
       return;
     }
     this.savedPastes.set(id, e.path);
@@ -666,7 +666,7 @@ class PreviewProvider implements vscode.WebviewViewProvider {
       return await sendToClaude(text + " ", file);
     } catch (err) {
       this.log(`Couldn't save the annotated copy: ${(err as Error).message}`);
-      vscode.window.showErrorMessage(t("Couldn't save the image: {0}", (err as Error).message));
+      vscode.window.showErrorMessage(t("Couldn't save the image: {0}", plainName((err as Error).message, 300)));
       return "failed";
     }
   }
@@ -759,7 +759,7 @@ async function sendToClaude(text: string, file?: string): Promise<Delivery> {
     return await deliver(text, file);
   } catch (err) {
     visorLog(`Couldn't hand the text to Claude: ${(err as Error).message}`);
-    return toClipboard(text, t("Couldn't reach Claude ({0}). The text is copied: paste it into Claude.", (err as Error).message));
+    return toClipboard(text, t("Couldn't reach Claude ({0}). The text is copied: paste it into Claude.", plainName((err as Error).message, 300)));
   }
 }
 
@@ -790,11 +790,11 @@ async function deliver(text: string, file?: string): Promise<Delivery> {
   if (!term) return toClipboard(text, t("Couldn't find Claude's terminal. The text is copied: paste it into the Claude chat."));
   // No se sabe si en esa terminal está Claude o un shell: un nombre de archivo raro (comillas, $, ;…) se podría ejecutar.
   if (!shellSafe(text)) {
-    return toClipboard(text, t("The “{0}” terminal doesn't look like Claude's, and this text has characters a shell could run. It's copied instead: paste it into Claude.", term.name));
+    return toClipboard(text, t("The “{0}” terminal doesn't look like Claude's, and this text has characters a shell could run. It's copied instead: paste it into Claude.", plainName(term.name)));
   }
   term.show(false);
   term.sendText(text, false);
-  vscode.window.setStatusBarMessage(t("Typed into the “{0}” terminal (no terminal is named “claude”)", term.name), 6000);
+  vscode.window.setStatusBarMessage(t("Typed into the “{0}” terminal (no terminal is named “claude”)", plainName(term.name)), 6000);
   return "shell";
 }
 
