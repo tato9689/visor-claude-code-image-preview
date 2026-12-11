@@ -142,6 +142,7 @@ class PreviewProvider implements vscode.WebviewViewProvider {
       caps: this.caps,
       lastSound: this.lastSound,
       mediaState: this.mediaState,
+      annotReady: this.annotReady,
       language: vscode.env.language,
       sample: t("Today"),
     };
@@ -488,16 +489,21 @@ class PreviewProvider implements vscode.WebviewViewProvider {
   }
 
   private viewer?: vscode.WebviewPanel;
+  private annotReady = false; // solo para la prueba automática
   private viewerMsg?: unknown; // lo último que se pidió enseñar: si la pestaña se recarga, lo vuelve a pedir
 
   // ---------- de la persona a Claude ----------
 
-  /** Carpeta de lo que se le manda a Claude: «.visor» en el proyecto; sin proyecto abierto, en la carpeta temporal. */
-  private outboxDir(): string {
+  /**
+   * Carpeta de lo que se le manda a Claude: «.visor» en el proyecto; sin proyecto abierto, en la carpeta temporal.
+   * El ajuste es de ámbito «machine»: un repositorio no puede cambiarlo con su .vscode/settings.json.
+   */
+  private outbox(): string {
     const rel = vscode.workspace.getConfiguration("visor").get<string>("saveFolder", ".visor") || ".visor";
+    if (path.isAbsolute(rel)) return ensureOutbox(rel); // lo ha puesto el usuario en sus propios ajustes
     const ws = this.workspacePaths()[0];
-    if (path.isAbsolute(rel)) return rel;
-    return ws ? path.join(ws, rel) : path.join(os.tmpdir(), "visor");
+    if (ws) return ensureOutbox(path.join(ws, rel), ws);
+    return ensureOutbox(path.join(os.tmpdir(), `visor-${os.userInfo().username}`));
   }
 
   /** Una imagen nueva hecha por Visor (captura, copia anotada) sale arriba del todo en el panel. */
@@ -520,7 +526,7 @@ class PreviewProvider implements vscode.WebviewViewProvider {
     try {
       // El portapapeles las llama todas «image.png»: entonces mejor «screenshot» y la hora.
       const given = typeof m.name === "string" && !/^image\.(png|jpe?g|gif|webp|bmp)$/i.test(m.name) ? safeStem(m.name) : "screenshot";
-      const file = writeUnique(ensureOutbox(this.outboxDir()), `${given}-${stamp()}`, ext, bytes);
+      const file = writeUnique(this.outbox(), `${given}-${stamp()}`, ext, bytes);
       this.log(`Saved ${bytes.length} bytes from the panel to ${file}`);
       this.showOwn(file);
       sendToClaude(quotePath(file) + " ", file);
@@ -538,7 +544,7 @@ class PreviewProvider implements vscode.WebviewViewProvider {
       const bytes = Buffer.from(e.data, "base64");
       const ext = sniffImage(bytes) ?? "png";
       const n = /#(\d+)/.exec(e.caption ?? "")?.[1];
-      e.path = writeUnique(ensureOutbox(this.outboxDir()), `${n ? "image-" + n : "pasted"}-${stamp()}`, ext, bytes);
+      e.path = writeUnique(this.outbox(), `${n ? "image-" + n : "pasted"}-${stamp()}`, ext, bytes);
       this.log(`Saved pasted image ${e.caption ?? id} to ${e.path}`);
       this.post({ type: "replace", id, item: this.safeView(e) });
       copyPath(e.path);
@@ -573,7 +579,7 @@ class PreviewProvider implements vscode.WebviewViewProvider {
     const marks = cleanMarks(r.marks, w, h);
     const note = oneLine(r.note, 2000);
     try {
-      const file = writeUnique(ensureOutbox(this.outboxDir()), `${safeStem(source ? path.basename(source) : String(r.name ?? ""))}-notes-${stamp()}`, "png", bytes);
+      const file = writeUnique(this.outbox(), `${safeStem(source ? path.basename(source) : String(r.name ?? ""))}-notes-${stamp()}`, "png", bytes);
       this.log(`Saved annotated copy (${marks.length} marks) to ${file}`);
       this.showOwn(file);
       const words = { box: t("box"), arrow: t("arrow"), pin: t("point") };
@@ -594,6 +600,7 @@ class PreviewProvider implements vscode.WebviewViewProvider {
     const title = m.mode === "annotate" ? t("Annotate · {0}", m.item?.name ?? "") : m.mode === "grid" ? t("Compare variants") : m.mode === "compare" ? t("Before / after · {0}", m.item?.name ?? "") : m.item?.name ?? "Visor";
     const msg = { type: m.mode, item: m.item, items: m.items };
     this.viewerMsg = msg;
+    this.annotReady = false;
     if (this.viewer) {
       this.viewer.title = title;
       this.viewer.reveal(vscode.ViewColumn.Active, false);
@@ -619,6 +626,7 @@ class PreviewProvider implements vscode.WebviewViewProvider {
     panel.webview.onDidReceiveMessage((r) => {
       if (r?.type === "viewerReady") panel.webview.postMessage(this.viewerMsg);
       else if (r?.type === "pick" && typeof r.path === "string") sendToClaude(t("Keep this one: {0}", quotePath(r.path)));
+      else if (r?.type === "annotReady") this.annotReady = true;
       else if (r?.type === "annotateSrc") panel.webview.postMessage({ type: "annotateSrc", id: r.id, src: this.annotateSrc(r) });
       else if (r?.type === "annotated") void this.saveAnnotated(r).then((ok) => panel.webview.postMessage({ type: "annotatedDone", ok }));
     });

@@ -85,6 +85,26 @@ describe("lo que llega del panel", () => {
     ensureOutbox(dir);
     expect(fs.readFileSync(path.join(dir, ".gitignore"), "utf8")).toBe("mio\n");
   });
+
+  it("no sigue enlaces: ni una carpeta .visor que apunte fuera ni un .gitignore enlazado", () => {
+    const base = fs.mkdtempSync(path.join(os.tmpdir(), "visor-link-"));
+    const proj = path.join(base, "repo");
+    const victim = path.join(base, "victim");
+    fs.mkdirSync(proj);
+    fs.mkdirSync(victim);
+    fs.symlinkSync(victim, path.join(proj, ".visor"));
+    expect(() => ensureOutbox(path.join(proj, ".visor"), proj)).toThrow();
+    expect(fs.readdirSync(victim)).toEqual([]);
+    // Ruta relativa que se sale del proyecto.
+    expect(() => ensureOutbox(path.join(proj, "..", "fuera"), proj)).toThrow(/outside/);
+    // .gitignore enlazado a un archivo que aún no existe (p. ej. ~/.bashrc): no se crea.
+    const dir = path.join(proj, "ok");
+    fs.mkdirSync(dir);
+    const target = path.join(victim, "bashrc");
+    fs.symlinkSync(target, path.join(dir, ".gitignore"));
+    expect(ensureOutbox(dir, proj)).toBe(dir);
+    expect(fs.existsSync(target)).toBe(false);
+  });
 });
 
 describe("anotaciones", () => {

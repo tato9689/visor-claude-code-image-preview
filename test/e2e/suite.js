@@ -183,7 +183,7 @@ exports.run = async function () {
   const ui = (m) => vscode.commands.executeCommand("visor._ui", m);
   const outbox = path.join(ws, ".visor");
   const inOutbox = () => (fs.existsSync(outbox) ? fs.readdirSync(outbox).filter((f) => f !== ".gitignore") : []);
-  const waitTyped = async (re) => { for (let i = 0; i < 60 && !re.test(typed); i++) await sleep(100); return re.test(typed); };
+  const waitTyped = async (re) => { for (let i = 0; i < 200 && !re.test(typed); i++) await sleep(100); return re.test(typed); };
   await vscode.commands.executeCommand("workbench.view.extension.visor");
   await sleep(800);
   const small = (color) => execSync(`convert -size 40x30 xc:'${color}' png:-`).toString("base64");
@@ -227,7 +227,9 @@ exports.run = async function () {
   await ui({ action: "annotate", path: foto });
   for (let i = 0; i < 30 && !labels().some((l) => /^(Annotate|Anotar) · /.test(l)); i++) await sleep(200);
   check(labels().some((l) => /^(Annotate|Anotar) · photo\.jpg$/.test(l)), "abre el editor de anotaciones");
-  await sleep(1500);
+  // Lo que se manda a una pestaña antes de que cargue su código se pierde: se espera a su aviso.
+  for (let i = 0; i < 100 && !(await state()).annotReady; i++) await sleep(100);
+  check((await state()).annotReady, "el editor de anotaciones ha cargado la imagen");
   typed = "";
   await ui({ target: "viewer", marks: [{ kind: "box", at: [20, 20, 200, 120], note: "make it bigger" }, { kind: "arrow", at: [400, 300, 300, 200] }, { kind: "pin", at: [300, 200], note: "here" }], note: "and a bit darker" });
   check(await waitTyped(/notes-/), "manda la copia anotada");

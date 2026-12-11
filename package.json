@@ -210,6 +210,7 @@
         },
         "visor.saveFolder": {
           "type": "string",
+          "scope": "machine",
           "default": ".visor",
           "description": "%config.saveFolder%"
         }

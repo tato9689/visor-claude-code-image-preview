@@ -41,11 +41,28 @@ export function stamp(d = new Date()): string {
 /**
  * Carpeta donde se guarda lo que se le manda a Claude. Dentro del proyecto, porque Claude lee sin pedir permiso
  * lo que está en su carpeta de trabajo; con un .gitignore propio para no ensuciar el repositorio.
+ * `root`: si se da, la carpeta tiene que quedar dentro (un repositorio preparado podría traer «.visor» como enlace
+ * a otro sitio, p. ej. ~/.ssh). Nunca se sigue un enlace simbólico, ni en la carpeta ni en su .gitignore.
  */
-export function ensureOutbox(dir: string): string {
+export function ensureOutbox(dir: string, root?: string): string {
   fs.mkdirSync(dir, { recursive: true });
-  const ignore = path.join(dir, ".gitignore");
-  if (!fs.existsSync(ignore)) fs.writeFileSync(ignore, "# Visor: images you sent to Claude. Not part of the project.\n*\n");
+  const st = fs.lstatSync(dir);
+  if (st.isSymbolicLink() || !st.isDirectory()) throw new Error(`${dir} is a link or not a folder`);
+  if (root) {
+    const real = fs.realpathSync(dir);
+    const realRoot = fs.realpathSync(root);
+    if (real !== realRoot && !real.startsWith(realRoot.endsWith(path.sep) ? realRoot : realRoot + path.sep)) {
+      throw new Error(`${dir} is outside ${root}`);
+    }
+  }
+  // Carpeta compartida (la temporal, sin proyecto abierto): tiene que ser nuestra.
+  if (typeof process.getuid === "function" && st.uid !== process.getuid()) throw new Error(`${dir} belongs to another user`);
+  try {
+    // «wx» no sigue enlaces: un .gitignore que sea un enlace (aunque apunte a la nada) da EEXIST y no se toca.
+    fs.writeFileSync(path.join(dir, ".gitignore"), "# Visor: images you sent to Claude. Not part of the project.\n*\n", { flag: "wx" });
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== "EEXIST") throw err;
+  }
   return dir;
 }
 

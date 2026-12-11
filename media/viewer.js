@@ -521,13 +521,16 @@
         renumber();
       }
     };
-    img.onload = layout;
+    img.onload = () => {
+      layout();
+      vscode.postMessage({ type: "annotReady" }); // para la prueba automática
+    };
     img.onerror = () => showViewer([button("arrow-left", T.back, "", () => openImage(item))], el("p", "annot-help", T.cantAnnotate));
     redraw = layout;
     showViewer(bar, wrap);
-    if (img.complete && img.naturalWidth) layout();
+    if (img.complete && img.naturalWidth) img.onload();
     // Para la prueba automática.
-    window.__annot = { marks, general, send, renumber };
+    window.__annot = { marks, general, send, renumber, ready: () => nw > 0 && img.complete };
   }
   let onAnnotDone = null;
 
@@ -546,14 +549,20 @@
       return;
     }
     if (m.type === "annotatedDone") return onAnnotDone && onAnnotDone(m.ok);
-    if (m.type === "debugAnnot" && window.__annot) {
-      // La prueba automática dibuja marcas sin ratón.
-      const a = window.__annot;
-      for (const mk of m.marks) a.marks.push({ n: a.marks.length + 1, ...mk });
-      a.renumber();
-      a.general.value = m.note || "";
-      a.general.oninput();
-      a.send();
+    if (m.type === "debugAnnot") {
+      // La prueba automática dibuja marcas sin ratón; espera a que el editor y su imagen estén listos.
+      let tries = 0;
+      const go = () => {
+        const a = window.__annot;
+        if (!(a && a.ready()) && ++tries < 150) return setTimeout(go, 100);
+        if (!a) return;
+        for (const mk of m.marks) a.marks.push({ n: a.marks.length + 1, ...mk });
+        a.renumber();
+        a.general.value = m.note || "";
+        a.general.oninput();
+        a.send();
+      };
+      go();
       return;
     }
     redraw = null;
