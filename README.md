@@ -1,4 +1,4 @@
-# Visor for Claude Code — image, SVG, HTML, video & audio preview
+# Visor for Claude Code — image viewer, paste & annotate over SSH, video & audio preview
 
 > Unofficial. Not affiliated with Anthropic.
 
