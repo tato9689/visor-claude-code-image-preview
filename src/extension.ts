@@ -653,7 +653,7 @@ class PreviewProvider implements vscode.WebviewViewProvider {
   <div class="row">
     <input id="search" type="search" placeholder="${escapeHtml(t("Search by name"))}">
     <button id="today" title="${escapeHtml(t("Only today's"))}"><i class="codicon codicon-calendar"></i> ${escapeHtml(t("Today"))}</button>
-    <button id="pasteBtn" title="${escapeHtml(t("Send an image to Claude: paste it here (Ctrl+V) or drop it on the panel"))}" aria-label="${escapeHtml(t("Send an image to Claude"))}"><i class="codicon codicon-cloud-upload"></i></button>
+    <button id="pasteBtn" title="${escapeHtml(t("Send an image to Claude: paste it here (Ctrl+V) or drag it onto the panel holding Shift"))}" aria-label="${escapeHtml(t("Send an image to Claude"))}"><i class="codicon codicon-cloud-upload"></i></button>
   </div>
   <div id="selbar" hidden><span id="selcount"></span><button id="compare" class="primary"><i class="codicon codicon-layout"></i> ${escapeHtml(t("Compare"))}</button><button id="selclear" title="${escapeHtml(t("Clear selection"))}"><i class="codicon codicon-close"></i></button></div>
 </div>
@@ -917,7 +917,7 @@ function panelStrings(): Record<string, string> {
     annotateTip: t("Mark spots on the image and send it to Claude with your notes"),
     uploadFailed: t("Couldn't read that image."),
     noImageInClipboard: t("There's no image in the clipboard."),
-    pasteHint: t("Click the panel and press Ctrl+V (Cmd+V on Mac) to send a screenshot, or drop an image on it."),
+    pasteHint: t("Click the panel and press Ctrl+V (Cmd+V on Mac) to send a screenshot, or drag an image onto it holding Shift (VS Code only hands dropped files to panels with Shift held)."),
   };
 }
 

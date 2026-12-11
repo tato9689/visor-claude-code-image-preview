@@ -13,7 +13,7 @@ See what Claude Code sees. **Image, SVG, HTML, video and audio preview for Claud
 
 Claude sees every picture it reads; you often don't, especially for files made from the terminal, on a remote server, or in formats the chat doesn't render (SVG, HTML, video, audio). Visor keeps all of it in one place, with history.
 
-And it works the other way too: **paste a screenshot into the panel and Claude gets it, even over Remote-SSH**, or mark up an image and send it back with your notes.
+And it works the other way too: **paste a screenshot into the panel and Claude gets it, even over Remote-SSH**, or mark up an image and send it back with your notes. Getting Claude Code's *“no image over SSH · copy the file over, paste its path”*? Paste it into Visor instead: it does the copying for you.
 
 ![Visor showing a before/after slider next to Claude Code's terminal](docs/screenshot-before-after.png)
 
@@ -21,7 +21,7 @@ And it works the other way too: **paste a screenshot into the panel and Claude g
 
 ## Features
 
-- **Paste screenshots for Claude, also over Remote-SSH.** Press Ctrl+V on the panel (or drop an image on it): the image is saved on the machine where Claude runs, in the project's `.visor/` folder (it gets its own `.gitignore`), and its path is typed for Claude. No `scp`, no `/tmp` that disappears.
+- **Paste screenshots for Claude, also over Remote-SSH.** Click the panel and press Ctrl+V, or drag an image from your computer onto it **holding Shift** (VS Code only hands dropped files to extension panels with Shift held). The image is saved on the machine where Claude runs, in the project's `.visor/` folder (it gets its own `.gitignore`), and its path is typed for Claude. No `scp`, no `/tmp` that disappears. With no folder open in VS Code, it goes to a per-user temporary folder instead.
 - **Annotate and send back.** Draw boxes, arrows and numbers on any image, write a note for each one, and Claude gets an annotated copy plus every mark's position in pixels and your notes.
 - **Images you pasted into Claude's chat** (`[Image #N]`) show up in the panel, so you can see what you actually sent. *Save as file* keeps it in the project (Claude Code only stores it in a temporary folder) and copies its path.
 - **Live panel** with everything Claude reads or generates: images, SVG, HTML, video, audio and PDF. Includes files created from the terminal (image generators, scripts), by **MCP tools** (fal, Gemini and similar) and by **subagents**. Two Claude sessions in the same project are followed together.
@@ -62,4 +62,4 @@ Icons: [Codicons](https://github.com/microsoft/vscode-codicons) by Microsoft, CC
 
 ---
 
-**En español:** panel lateral para VS Code que enseña en vivo las imágenes, SVG, HTML, vídeos, audios y PDF que Claude Code lee, genera o te manda, también por Remote-SSH. Compara antes/después, elige entre variantes, compara tomas de audio A/B, pide cambios con un clic y ve el pixel art nítido. Y al revés: pega una captura en el panel (también por Remote-SSH) o anota una imagen, y le llega a Claude con tus notas.
+**En español:** panel lateral para VS Code que enseña en vivo las imágenes, SVG, HTML, vídeos, audios y PDF que Claude Code lee, genera o te manda, también por Remote-SSH. Compara antes/después, elige entre variantes, compara tomas de audio A/B, pide cambios con un clic y ve el pixel art nítido. Y al revés: pega una captura en el panel o arrástrala con Shift (también por Remote-SSH) o anota una imagen, y le llega a Claude con tus notas.
