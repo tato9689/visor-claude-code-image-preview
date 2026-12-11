@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterAll, describe, expect, it } from "vitest";
 import * as fs from "fs";
 import * as os from "os";
 import * as path from "path";
@@ -7,6 +7,13 @@ import { cleanMarks, decodeDataUrl, describeMark, ensureOutbox, oneLine, safeSte
 
 const PNG = Buffer.from("89504e470d0a1a0a0000000d49484452", "hex");
 const words = { box: "box", arrow: "arrow", pin: "point" };
+const temps: string[] = [];
+const tempDir = (prefix: string) => {
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+  temps.push(d);
+  return d;
+};
+afterAll(() => temps.forEach((d) => fs.rmSync(d, { recursive: true, force: true })));
 
 describe("imágenes pegadas en el chat ([Image #N])", () => {
   // Forma real (Claude Code 2.1.345): la imagen va suelta en el mensaje del usuario, con imagePasteIds.
@@ -73,7 +80,7 @@ describe("lo que llega del panel", () => {
   });
 
   it("la carpeta lleva su .gitignore y no se pisa nada", () => {
-    const dir = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "visor-outbox-")), ".visor");
+    const dir = path.join(tempDir("visor-outbox-"), ".visor");
     ensureOutbox(dir);
     expect(fs.readFileSync(path.join(dir, ".gitignore"), "utf8")).toMatch(/^\*$/m);
     const a = writeUnique(dir, "shot", "png", PNG);
@@ -87,7 +94,7 @@ describe("lo que llega del panel", () => {
   });
 
   it("no sigue enlaces: ni una carpeta .visor que apunte fuera ni un .gitignore enlazado", () => {
-    const base = fs.mkdtempSync(path.join(os.tmpdir(), "visor-link-"));
+    const base = tempDir("visor-link-");
     const proj = path.join(base, "repo");
     const victim = path.join(base, "victim");
     fs.mkdirSync(proj);
