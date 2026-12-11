@@ -10,3 +10,8 @@ dist/*.map
 docs/**
 media/marketplace-icon.svg
 .github/**
+# Private notes and dev files: never ship them (they leaked in 0.2.5–0.2.9)
+**/*.md
+!README.md
+.gitignore
+.vscode-test/**
