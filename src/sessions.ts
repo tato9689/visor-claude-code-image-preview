@@ -40,10 +40,14 @@ export function findSessions(workspacePaths: string[], now = Date.now()): Sessio
   }
   let own = true;
   if (!best) {
+    // Sin sesión propia se enseña la última de otro proyecto, pero no la de un programa que usa Claude por debajo
+    // (`claude -p` en una tarea programada, casi siempre en una carpeta temporal): saltaría cada pocos minutos
+    // a una sesión sin nada que ver y vaciaría el panel.
     own = false;
     for (const name of readdirOrThrow(root)) {
+      if (isTempProject(name)) continue;
       const dir = path.join(root, name);
-      const list = jsonls(dir);
+      const list = jsonls(dir).filter((j) => !isAutomated(j.file));
       if (list.length && (!best || list[0].mtime > best.list[0].mtime)) best = { dir, list };
     }
   }
@@ -53,9 +57,40 @@ export function findSessions(workspacePaths: string[], now = Date.now()): Sessio
   return { dir: best.dir, main: first.file, files, own, project: own ? undefined : sessionCwd(first.file) };
 }
 
-/** Compatibilidad: solo la sesión principal. */
-export function findActiveSession(workspacePath: string | undefined): string | undefined {
-  return findSessions(workspacePath ? [workspacePath] : [])?.main;
+/** Carpeta de proyecto que corresponde a una carpeta temporal (/tmp/…, /var/tmp/…, la del sistema). */
+export function isTempProject(name: string): boolean {
+  return [os.tmpdir(), "/tmp", "/var/tmp"].some((t) => {
+    const enc = encodeProjectDir(t);
+    return name === enc || name.startsWith(enc + "-");
+  });
+}
+
+const automatedCache = new Map<string, boolean>();
+
+/**
+ * Sesión lanzada por un programa y no por una persona: Claude Code apunta «"entrypoint":"sdk-cli"» (o «sdk-…»)
+ * en las líneas de `claude -p` y del Agent SDK, y «cli» en las de la terminal. Se mira solo el principio y se recuerda.
+ */
+export function isAutomated(file: string): boolean {
+  const hit = automatedCache.get(file);
+  if (hit !== undefined) return hit;
+  let head = "";
+  try {
+    const fd = fs.openSync(file, "r");
+    try {
+      const buf = Buffer.alloc(64 * 1024);
+      head = buf.subarray(0, fs.readSync(fd, buf, 0, buf.length, 0)).toString("utf8");
+    } finally {
+      fs.closeSync(fd);
+    }
+  } catch {
+    return false;
+  }
+  const m = /"entrypoint"\s*:\s*"([^"]*)"/.exec(head);
+  if (!m) return false; // todavía sin decirlo (sesión recién creada): se vuelve a mirar en la siguiente vuelta
+  const automated = m[1].startsWith("sdk");
+  automatedCache.set(file, automated);
+  return automated;
 }
 
 /** La carpeta de trabajo que Claude apunta en cada línea del historial («cwd»), mirando solo el principio. */

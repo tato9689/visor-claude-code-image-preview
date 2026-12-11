@@ -10,11 +10,11 @@ import { inlineLocalAssets } from "../src/htmlAssets";
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), "cp-024-"));
 let projects: string;
 
-function session(ws: string, name: string, ageMs: number, cwd = ws) {
+function session(ws: string, name: string, ageMs: number, cwd = ws, entrypoint = "cli") {
   const dir = path.join(projects, encodeProjectDir(ws));
   fs.mkdirSync(dir, { recursive: true });
   const f = path.join(dir, name + ".jsonl");
-  fs.writeFileSync(f, JSON.stringify({ type: "user", cwd, message: { content: "hola" } }) + "\n");
+  fs.writeFileSync(f, JSON.stringify({ type: "user", cwd, entrypoint, message: { content: "hola" } }) + "\n");
   const t = new Date(Date.now() - ageMs);
   fs.utimesSync(f, t, t);
   return f;
@@ -49,6 +49,20 @@ describe("findSessions", () => {
     const s = findSessions(["/w/juego"])!;
     expect(s.own).toBe(false);
     expect(s.project).toBe("/w/otro proyecto");
+  });
+
+  it("sin sesión propia, no salta a sesiones automáticas (claude -p) ni de carpetas temporales", () => {
+    session("/w/otro", "persona", 60_000);
+    session("/w/web", "tarea", 1000, "/w/web", "sdk-cli");
+    session("/tmp/kiosko-abc", "temporal", 500);
+    const s = findSessions(["/w/juego"])!;
+    expect(s.project).toBe("/w/otro");
+    expect(s.files).toEqual([path.join(projects, encodeProjectDir("/w/otro"), "persona.jsonl")]);
+  });
+
+  it("en el propio proyecto sí se siguen también las sesiones automáticas", () => {
+    const a = session("/w/juego", "auto", 1000, "/w/juego", "sdk-cli");
+    expect(findSessions(["/w/juego"])!.main).toBe(a);
   });
 
   it("sin ~/.claude/projects todavía: no hay sesiones (no es un error)", () => {
