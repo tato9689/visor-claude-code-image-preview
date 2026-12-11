@@ -23,6 +23,8 @@ async function main() {
     fs.utimesSync(vacio, new Date(2020, 0, 1), new Date(2020, 0, 1));
   }
   await runTests({
+    // CP_VSCODE: una versión concreta (p. ej. una que ya está en .vscode-test) en vez de descargar la última.
+    ...(process.env.CP_VSCODE ? { version: process.env.CP_VSCODE } : {}),
     extensionDevelopmentPath: path.resolve(__dirname, "../.."),
     extensionTestsPath: path.resolve(__dirname, process.env.CP_SUITE || "suite.js"), // demo.js graba el GIF
     launchArgs: [workspace, "--disable-extensions", "--disable-gpu", "--no-sandbox"],

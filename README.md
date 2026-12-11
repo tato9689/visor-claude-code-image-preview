@@ -1,4 +1,4 @@
-# Visor for Claude Code — image, SVG, HTML & video preview
+# Visor for Claude Code — image, SVG, HTML, video & audio preview
 
 > Unofficial. Not affiliated with Anthropic.
 
@@ -9,9 +9,9 @@
 
 **Install:** `code --install-extension tato9689.visor-for-claude-code` · [Marketplace](https://marketplace.visualstudio.com/items?itemName=tato9689.visor-for-claude-code) · [Open VSX](https://open-vsx.org/extension/tato9689/visor-for-claude-code)
 
-See what Claude Code sees. **Image, SVG, HTML and video preview for Claude Code**: a side panel in VS Code (and Cursor, VSCodium, Windsurf) that shows, live, the files Claude Code reads or creates — including when Claude runs on a remote server over **Remote-SSH**.
+See what Claude Code sees. **Image, SVG, HTML, video and audio preview for Claude Code**: a side panel in VS Code (and Cursor, VSCodium, Windsurf) that shows, live, the files Claude Code reads, creates or sends you — including when Claude runs on a remote server over **Remote-SSH**.
 
-Today the official extension shows `[Image]` in the chat: Claude sees the picture, you don't. This fixes that.
+Claude sees every picture it reads; you often don't, especially for files made from the terminal, on a remote server, or in formats the chat doesn't render (SVG, HTML, video, audio). Visor keeps all of it in one place, with history.
 
 ![Visor showing a before/after slider next to Claude Code's terminal](docs/screenshot-before-after.png)
 
@@ -19,15 +19,18 @@ Today the official extension shows `[Image]` in the chat: Claude sees the pictur
 
 ## Features
 
-- **Live panel** with everything Claude reads or generates: images, SVG, HTML and video. Includes files created from the terminal (image generators, scripts), by **MCP tools** (fal, Gemini and similar) and by **subagents**. Two Claude sessions in the same project are followed together.
+- **Live panel** with everything Claude reads or generates: images, SVG, HTML, video, audio and PDF. Includes files created from the terminal (image generators, scripts), by **MCP tools** (fal, Gemini and similar) and by **subagents**. Two Claude sessions in the same project are followed together.
+- **Files Claude sends you.** When Claude uses *SendUserFile* (Remote Control, cloud sessions), the files show up as *sent to you*, with Claude's caption.
 - **Before / after.** When Claude redoes an image, compare the old and new version with a slider or side by side. Older versions are kept automatically, even after the file is overwritten.
 - **Ask for a change.** The *Change* button (or right-click on a card) types the file path into Claude's terminal, so you only add what you want changed.
 - **Compare variants.** Select several images, see them in a grid and pick one: *"I'll keep this one"* is sent to Claude.
 - **Pixel art mode.** Small images (sprites, icons) are scaled up crisp, at whole-number zoom, over a transparency checkerboard.
-- **Filters**: images / video / HTML, search by name, only today.
+- **Audio takes, A/B.** Audio cards show the waveform and length. Select two or more takes and compare them: switching takes (click, or keys 1, 2, 3…) keeps the same second, so you really hear the difference. Pick one and Claude is told.
+- **PDF.** A card to open the PDF Claude just made.
+- **Filters**: images / video / audio / docs (HTML and PDF), search by name, only today.
 - **HTML preview** in a sandboxed tab with scripts **off** by default. Local images, CSS and scripts next to the HTML file are loaded too.
 - **Speaks your VS Code language.** English by default, Spanish included; more languages are just a JSON file in `l10n/`.
-- **Video with sound.** Recent VS Code plays it directly. On older versions, the extension converts the audio with `ffmpeg` if you have it.
+- **Video and audio with sound.** VS Code plays MP3, WAV, FLAC and Ogg directly. For AAC (most `.mp4` videos and `.m4a` files) the extension makes a playable copy with `ffmpeg` if you have it.
 
 ## How it works
 
@@ -48,10 +51,10 @@ When Claude Code runs on a remote host over Remote-SSH, install it there (VS Cod
 
 ## Status
 
-Early version (0.2.x). Feedback and issues welcome. If Visor is useful to you, a rating on the [Marketplace](https://marketplace.visualstudio.com/items?itemName=tato9689.visor-for-claude-code&ssr=false#review-details) or [Open VSX](https://open-vsx.org/extension/tato9689/visor-for-claude-code/reviews) (or a star on GitHub) is the best way to help other people find it. After a week of real use the extension asks once; set `visor.askForReview` to `false` to turn that off. Ideas for what Visor should do next: `…` menu in the panel → **Suggest an improvement**, or [open an idea on GitHub](https://github.com/tato9689/visor-claude-code-image-preview/issues/new?template=idea.yml).
+Early version (0.3.x). Feedback and issues welcome. If Visor is useful to you, a rating on the [Marketplace](https://marketplace.visualstudio.com/items?itemName=tato9689.visor-for-claude-code&ssr=false#review-details) or [Open VSX](https://open-vsx.org/extension/tato9689/visor-for-claude-code/reviews) (or a star on GitHub) is the best way to help other people find it. After a week of real use the extension asks once; set `visor.askForReview` to `false` to turn that off. Ideas for what Visor should do next: `…` menu in the panel → **Suggest an improvement**, or [open an idea on GitHub](https://github.com/tato9689/visor-claude-code-image-preview/issues/new?template=idea.yml).
 
 Icons: [Codicons](https://github.com/microsoft/vscode-codicons) by Microsoft, CC BY 4.0.
 
 ---
 
-**En español:** panel lateral para VS Code que enseña en vivo las imágenes, SVG, HTML y vídeos que Claude Code lee o genera, también por Remote-SSH. Compara antes/después, elige entre variantes, pide cambios con un clic y ve el pixel art nítido.
+**En español:** panel lateral para VS Code que enseña en vivo las imágenes, SVG, HTML, vídeos, audios y PDF que Claude Code lee, genera o te manda, también por Remote-SSH. Compara antes/después, elige entre variantes, compara tomas de audio A/B, pide cambios con un clic y ve el pixel art nítido.

@@ -136,6 +136,48 @@ exports.run = async function () {
   check(tabs.includes(path.basename(html)), `abre el HTML en una pestaña (${tabs.join(", ")})`);
   await shot("html");
 
+  // 0.3.0: Claude te manda (SendUserFile) dos tomas de voz y un PDF; el .m4a (AAC) hay que convertirlo para que suene.
+  const wav = path.join(ws, "toma A.wav");
+  const m4a = path.join(ws, "toma-b.m4a");
+  const pdf = path.join(ws, "informe.pdf");
+  execSync(`ffmpeg -v error -y -f lavfi -i sine=frequency=330:duration=3 "${wav}"`);
+  execSync(`ffmpeg -v error -y -f lavfi -i sine=frequency=550:duration=3 -c:a aac "${m4a}"`);
+  fs.writeFileSync(pdf, "%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj 2 0 obj<</Type/Pages/Kids[]/Count 0>>endobj\ntrailer<</Root 1 0 R>>\n%%EOF\n");
+  fs.appendFileSync(session, use("g", "SendUserFile", { files: [wav, m4a, pdf], caption: "Two takes and the report", display: "render" }) + res("g", "3 files delivered to user."));
+  for (let i = 0; i < 40 && (await state()).items.length < 9; i++) await sleep(250);
+  {
+    const st = await state();
+    check(st.items.length === 9, `llegan las tomas y el PDF de SendUserFile (${st.items.length}/9)`);
+    check(["audio", "audio", "pdf"].every((k, i) => st.items[6 + i].kind === k), "audio, audio y PDF, en ese orden");
+  }
+  await vscode.commands.executeCommand("visor._ui", { action: "kind", value: "audio" });
+  await sleep(1500); // forma de onda
+  await shot("filtro-audio");
+  await vscode.commands.executeCommand("visor._ui", { action: "kind", value: "all" });
+  await vscode.commands.executeCommand("visor._ui", { action: "soundForce", path: m4a });
+  for (let i = 0; i < 20 && !/\.(mp3|flac)$/.test(String((await state()).lastSound)); i++) await sleep(500);
+  const copy = (await state()).lastSound;
+  check(/\.(mp3|flac)$/.test(String(copy)) && fs.existsSync(copy), "convierte el .m4a a una copia reproducible");
+  const acodec = execSync(`ffprobe -v error -show_entries stream=codec_name -of csv=p=0 "${copy}"`).toString().trim();
+  check(acodec === "mp3" || acodec === "flac", `la copia es MP3 o FLAC (${acodec})`);
+  // Tomas A/B: se eligen las dos y se comparan.
+  await vscode.commands.executeCommand("workbench.view.extension.visor");
+  await sleep(1500);
+  await vscode.commands.executeCommand("visor._ui", { action: "mediaState", path: m4a });
+  await sleep(500);
+  {
+    const m = (await state()).mediaState || {};
+    check(!m.err && m.dur > 2, `el .m4a convertido suena en el panel (${JSON.stringify(m)})`);
+  }
+  await vscode.commands.executeCommand("visor._ui", { action: "selclear" });
+  for (const p of [wav, m4a]) await vscode.commands.executeCommand("visor._ui", { action: "select", path: p });
+  await vscode.commands.executeCommand("visor._ui", { action: "grid" });
+  for (let i = 0; i < 20 && !labels().includes("Compare variants") && !labels().includes("Comparar variantes"); i++) await sleep(200);
+  check(labels().some((l) => /variant/i.test(l)), "abre la comparación de tomas");
+  await sleep(2500); // que carguen los audios
+  await shot("tomas-ab");
+  await vscode.commands.executeCommand("workbench.action.closeActiveEditor");
+
   const cmds = await vscode.commands.getCommands(true);
   for (const c of ["visor.clear", "visor.togglePause", "visor.askChange", "visor.suggest"]) check(cmds.includes(c), "comando " + c);
   console.log("E2E OK");

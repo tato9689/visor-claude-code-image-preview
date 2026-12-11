@@ -70,3 +70,11 @@ figcaption { font-size: 0.9em; opacity: 0.85; word-break: break-all; text-align:
 }
 .grid img { max-width: 100%; max-height: calc((100vh - 150px) / 2); object-fit: contain; cursor: zoom-in; }
 .grid img.pixel { width: 100%; height: auto; }
+
+/* ---- 0.3.0: tomas de audio A/B ---- */
+.takes { display: flex; flex-direction: column; gap: 8px; padding: 12px; width: min(900px, 100%); box-sizing: border-box; margin: 0 auto; }
+.take { display: grid; grid-template-columns: 2em minmax(8em, 14em) 1fr auto; gap: 10px; align-items: center; padding: 8px; border-radius: 6px; border: 1px solid var(--vscode-panel-border, #8883); }
+.take.playing { border-color: var(--vscode-focusBorder); box-shadow: 0 0 0 1px var(--vscode-focusBorder); }
+.take .num { font-weight: 700; text-align: center; opacity: 0.8; }
+.take .takename { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.take audio, .grid audio { width: 100%; min-width: 220px; }

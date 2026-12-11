@@ -42,7 +42,10 @@
   // ---------- visor ----------
 
   let redraw = null; // repinta al cambiar el tamaño de la pestaña
+  let onKey = null; // atajos de teclado de la vista actual (tomas de audio)
   function showViewer(bar, body) {
+    // Un audio sacado del documento seguiría sonando: se para antes de cambiar de vista.
+    for (const m of viewerBody.querySelectorAll("audio, video")) m.pause();
     viewerBar.replaceChildren(...bar);
     viewerBody.replaceChildren(body);
   }
@@ -198,11 +201,65 @@
     showViewer([select, modeBtn], body);
   }
 
-  /** Variantes en cuadrícula: se elige una y se le dice a Claude. */
+  /**
+   * Tomas de audio una debajo de otra. Al pasar de una a otra (play, o las teclas 1, 2, 3…) la nueva
+   * arranca en el mismo segundo y la anterior se para: así se compara de verdad, A/B.
+   */
+  function openTakes(items) {
+    const list = el("div", "takes");
+    const players = [];
+    const rows = [];
+    items.forEach((it, i) => {
+      const row = el("div", "take");
+      const a = el("audio");
+      a.src = it.src;
+      a.controls = true;
+      a.preload = "auto";
+      a.addEventListener("play", () => {
+        for (const o of players) {
+          if (o !== a && !o.paused) {
+            a.currentTime = o.currentTime;
+            o.pause();
+          }
+        }
+        rows.forEach((r) => r.classList.toggle("playing", r === row));
+      });
+      row.append(el("span", "num", String(i + 1)), el("span", "takename", it.name), a,
+        button("check", T.pick, T.pickTip, () => vscode.postMessage({ type: "pick", path: it.path }), "primary"));
+      players.push(a);
+      rows.push(row);
+      list.append(row);
+    });
+    onKey = (ev) => {
+      const n = Number(ev.key);
+      if (!(n >= 1 && n <= players.length)) return;
+      const next = players[n - 1];
+      const cur = players.find((p) => !p.paused);
+      if (cur === next) return;
+      if (cur) {
+        next.currentTime = cur.currentTime;
+        cur.pause();
+      }
+      next.play();
+    };
+    showViewer([el("span", "zoomlabel", T.takes.replace("{0}", items.length))], list);
+  }
+
+  /** Variantes en cuadrícula: se elige una y se le dice a Claude. Si todo son audios, tomas A/B. */
   function openGrid(items) {
+    if (items.every((it) => it.kind === "audio")) return openTakes(items);
     const grid = el("div", "grid");
     for (const it of items) {
       const fig = el("figure");
+      if (it.kind === "audio") {
+        const a = el("audio");
+        a.src = it.src;
+        a.controls = true;
+        fig.append(a, el("figcaption", "", it.name));
+        fig.append(button("check", T.pick, T.pickTip, () => vscode.postMessage({ type: "pick", path: it.path }), "primary"));
+        grid.append(fig);
+        continue;
+      }
       const img = el("img", "checker");
       img.src = it.src;
       img.onload = () => {
@@ -220,10 +277,12 @@
   }
 
   window.addEventListener("resize", () => redraw && redraw());
+  window.addEventListener("keydown", (ev) => onKey && onKey(ev));
 
   window.addEventListener("message", (ev) => {
     const m = ev.data;
     redraw = null;
+    onKey = null;
     if (m.type === "image") openImage(m.item);
     else if (m.type === "compare") openCompare(m.item);
     else if (m.type === "grid") openGrid(m.items);

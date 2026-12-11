@@ -92,3 +92,14 @@ button:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-off
 button.primary { background: var(--vscode-button-background); color: var(--vscode-button-foreground); }
 button.primary:hover { background: var(--vscode-button-hoverBackground); }
 button.wide { width: 100%; padding: 6px; }
+
+/* ---- 0.3.0: pie de foto, audio ---- */
+.caption { margin: -2px 0 6px; font-size: 0.92em; opacity: 0.85; font-style: italic; }
+.audio { display: flex; flex-direction: column; gap: 4px; }
+.audio audio { width: 100%; height: 32px; }
+.wave {
+  width: 100%; height: 40px; cursor: pointer; display: block;
+  color: var(--vscode-textLink-foreground, #3794ff);                       /* parte ya escuchada */
+  border-top: 0 solid color-mix(in srgb, var(--vscode-foreground) 35%, transparent); /* resto */
+}
+.wave[hidden] { display: none; }

@@ -2,7 +2,7 @@
 // Independiente de VS Code para poder testearlo solo. El formato no está documentado:
 // todo lo que no se reconoce se ignora sin romper.
 
-export type MediaKind = "image" | "svg" | "html" | "video";
+export type MediaKind = "image" | "svg" | "html" | "video" | "audio" | "pdf";
 
 export interface MediaEvent {
   id: string;            // id del tool_use, estable para deduplicar
@@ -11,7 +11,10 @@ export interface MediaEvent {
   data?: string;         // base64, si el historial trae la imagen
   mediaType?: string;    // p. ej. image/png
   tool: string;          // Read, Write, Edit, mcp__…
-  action: "read" | "write";
+  /** «sent»: Claude te lo ha mandado a propósito (SendUserFile). */
+  action: "read" | "write" | "sent";
+  /** Pie de foto que Claude puso al mandarlo. */
+  caption?: string;
   timestamp?: string;
   /** Ruta sacada de un comando de terminal: hay que comprobar que el archivo existe y es reciente. */
   guess?: boolean;
@@ -25,7 +28,13 @@ const EXT: Record<string, MediaKind> = {
   svg: "svg",
   html: "html", htm: "html",
   mp4: "video", webm: "video", mov: "video",
+  mp3: "audio", wav: "audio", ogg: "audio", oga: "audio", opus: "audio", m4a: "audio", aac: "audio", flac: "audio",
+  pdf: "pdf",
 };
+
+// Todas las expresiones de abajo salen de esta lista: un formato nuevo solo se añade arriba.
+// Las más largas primero («html» antes que «htm»), para que la alternativa no se quede corta.
+const EXTS = Object.keys(EXT).sort((a, b) => b.length - a.length).join("|");
 
 export function kindFromPath(p: string): MediaKind | undefined {
   const m = /\.([a-z0-9]+)$/i.exec(p);
@@ -34,16 +43,18 @@ export function kindFromPath(p: string): MediaKind | undefined {
 
 const WRITE_TOOLS = new Set(["Write", "Edit", "MultiEdit", "NotebookEdit"]);
 
+// Herramientas cuyo significado ya se conoce. Cualquier otra (las que vayan saliendo) pasa por la rama de respaldo.
+const KNOWN_TOOLS = new Set([...WRITE_TOOLS, "Read", "Bash", "SendUserFile", "Glob", "Grep", "LS", "WebFetch", "WebSearch", "Task", "Agent", "TodoWrite"]);
+
 // Rutas absolutas (o ~/) a archivos multimedia dentro de un comando de terminal.
 // También rutas de Windows: C:\\carpeta\\foto.png o C:/carpeta/foto.png.
-const PATH_IN_COMMAND = /(?:^|[\s"'=(>])((?:~|\/|[a-zA-Z]:[\\/])[^\s"'<>|;&()]*\.(?:png|jpe?g|gif|webp|avif|svg|html?|mp4|webm|mov))(?=$|[\s"'<>|;&)])/gi;
+const PATH_IN_COMMAND = new RegExp(`(?:^|[\\s"'=(>])((?:~|\\/|[a-zA-Z]:[\\\\/])[^\\s"'<>|;&()]*\\.(?:${EXTS}))(?=$|[\\s"'<>|;&)])`, "gi");
 
 // Lo mismo entre comillas, que es como van las rutas con espacios ("C:\\Mis juegos\\portada.png").
-const QUOTED_PATH_IN_COMMAND = /(["'])((?:~|\/|[a-zA-Z]:[\\/])[^"'\n]*?\.(?:png|jpe?g|gif|webp|avif|svg|html?|mp4|webm|mov))\1/gi;
+const QUOTED_PATH_IN_COMMAND = new RegExp(`(["'])((?:~|\\/|[a-zA-Z]:[\\\\/])[^"'\\n]*?\\.(?:${EXTS}))\\1`, "gi");
 
 // Rutas relativas a la carpeta de trabajo («-o art/mayor.png», «./out.webp»), que es como las
 // escribe Claude casi siempre. Sin «:» para no confundirlas con URLs ni con unidades de Windows.
-const EXTS = "png|jpe?g|gif|webp|avif|svg|html?|mp4|webm|mov";
 const REL_PATH_IN_COMMAND = new RegExp(`(?:^|[\\s"'=(>])((?:\\.{1,2}/)?[\\w][^\\s"'<>|;&():]*\\.(?:${EXTS}))(?=$|[\\s"'<>|;&)])`, "gi");
 const QUOTED_REL_PATH = new RegExp(`(["'])((?![~/]|[a-zA-Z]:)[^"'\\n:]*?\\.(?:${EXTS}))\\1`, "gi");
 
@@ -90,6 +101,18 @@ function mcpPath(input: any): string | undefined {
   return undefined;
 }
 
+/** Rutas multimedia en los argumentos de una herramienta que Visor no conoce: campos de ruta y listas «files»/«paths». */
+function inputPaths(input: any): string[] {
+  if (!input || typeof input !== "object") return [];
+  const out = new Set<string>();
+  const take = (v: unknown) => {
+    if (typeof v === "string" && kindFromPath(v) && !/^[a-z][a-z0-9+.-]*:\/\//i.test(v)) out.add(v);
+  };
+  for (const k of ["file_path", "filePath", ...MCP_PATH_KEYS]) take(input[k]);
+  for (const k of ["files", "paths", "file_paths"]) if (Array.isArray(input[k])) input[k].forEach(take);
+  return [...out];
+}
+
 /** El texto de un tool_result (cadena o lista de bloques de texto). */
 function resultText(content: unknown): string {
   if (typeof content === "string") return content;
@@ -102,7 +125,13 @@ export interface ParserStats { lines: number; badJson: number; toolResults: numb
 
 /** Estado entre líneas: empareja cada tool_use con su tool_result. */
 export class TranscriptParser {
-  private pending = new Map<string, { tool: string; path?: string; command?: string; mcp?: string; cwd?: string; timestamp?: string }>();
+  private pending = new Map<string, {
+    tool: string; path?: string; command?: string; mcp?: string; cwd?: string; timestamp?: string;
+    /** SendUserFile: lo que Claude te manda, con su pie de foto. */
+    sent?: string[]; caption?: string;
+    /** Herramienta desconocida: rutas candidatas, que solo cuentan si el archivo se acaba de tocar. */
+    other?: string[];
+  }>();
   readonly stats: ParserStats = { lines: 0, badJson: 0, toolResults: 0, events: 0 };
 
   /** Procesa una línea del .jsonl y devuelve los eventos multimedia que contiene. */
@@ -135,7 +164,12 @@ export class TranscriptParser {
         const command = tool === "Bash" && typeof b.input?.command === "string" ? b.input.command : undefined;
         const cwd = typeof d.cwd === "string" ? d.cwd : undefined;
         const mcp = tool.startsWith("mcp__") && !path ? mcpPath(b.input) : undefined;
-        this.pending.set(b.id, { tool, path, command, mcp, cwd, timestamp });
+        const sent = tool === "SendUserFile" && Array.isArray(b.input?.files)
+          ? b.input.files.filter((f: unknown): f is string => typeof f === "string" && !!kindFromPath(f))
+          : undefined;
+        const caption = sent && typeof b.input?.caption === "string" ? b.input.caption : undefined;
+        const other = !KNOWN_TOOLS.has(tool) && !tool.startsWith("mcp__") ? inputPaths(b.input) : undefined;
+        this.pending.set(b.id, { tool, path, command, mcp, cwd, timestamp, sent, caption, other });
         // Escrituras: el archivo ya existe en disco tras la herramienta; avisamos al llegar el resultado.
         continue;
       }
@@ -182,6 +216,25 @@ export class TranscriptParser {
           const rel = use.cwd ? relativePathsInCommand(text).map((r) => resolveFrom(use.cwd!, r)) : [];
           const mcpOwn = use.mcp ? [absolute(use.mcp, use.cwd)] : [];
           [...new Set([...mcpOwn, ...pathsInCommand(text), ...rel])].forEach((p, i) => {
+            out.push({ id: `${b.tool_use_id}~${i}`, kind: kindFromPath(p)!, path: p, tool, action: "write", timestamp: use.timestamp ?? timestamp, doneAt: timestamp, guess: true });
+          });
+          continue;
+        }
+
+        // SendUserFile: lo que Claude ha decidido enseñarte. Suele ser un archivo que ya existía, así que no se filtra por fecha.
+        if (use?.sent) {
+          use.sent.forEach((f, i) => {
+            const p = absolute(f, use.cwd);
+            out.push({ id: use.sent!.length > 1 ? `${b.tool_use_id}~${i}` : b.tool_use_id, kind: kindFromPath(p)!, path: p, tool, action: "sent", caption: use.caption, timestamp: use.timestamp ?? timestamp });
+          });
+          continue;
+        }
+
+        // Respaldo para herramientas nuevas que Visor aún no conoce: si traen una ruta multimedia y el archivo
+        // se acaba de tocar, se enseña (como las rutas sacadas de comandos).
+        if (use?.other?.length) {
+          use.other.forEach((f, i) => {
+            const p = absolute(f, use.cwd);
             out.push({ id: `${b.tool_use_id}~${i}`, kind: kindFromPath(p)!, path: p, tool, action: "write", timestamp: use.timestamp ?? timestamp, doneAt: timestamp, guess: true });
           });
           continue;

@@ -11,7 +11,10 @@
   const selected = new Map(); // ruta → item, para comparar variantes
   const filter = { kind: "all", text: "", today: false };
 
-  const ICON = { image: "file-media", svg: "symbol-color", html: "globe", video: "device-camera-video" };
+  const ICON = { image: "file-media", svg: "symbol-color", html: "globe", video: "device-camera-video", audio: "music", pdf: "file-pdf" };
+  // Filtros de la barra: el SVG cuenta como imagen; HTML y PDF van juntos en «Docs».
+  const FILTER_KIND = { svg: "image", html: "doc", pdf: "doc" };
+  const WAVE_MAX_BYTES = 25 * 1024 * 1024; // más grande, la forma de onda tardaría demasiado en calcularse
   const PIXEL_MAX = 256; // imágenes de este tamaño o menos se tratan como pixel art
 
   // ¿Este VS Code sabe reproducir el audio de un .mp4 normal (AAC)? Hoy no, pero si algún día sí, no hace falta ffmpeg.
@@ -19,7 +22,10 @@
   const canAac = !!probe.canPlayType('audio/mp4; codecs="mp4a.40.2"');
   vscode.postMessage({
     type: "caps",
-    caps: { aac: probe.canPlayType('audio/mp4; codecs="mp4a.40.2"'), opus: probe.canPlayType('video/mp4; codecs="avc1.42E01E, opus"') },
+    caps: {
+      aac: probe.canPlayType('audio/mp4; codecs="mp4a.40.2"'), opus: probe.canPlayType('video/mp4; codecs="avc1.42E01E, opus"'),
+      oggOpus: probe.canPlayType('audio/ogg; codecs="opus"'), mp3: probe.canPlayType("audio/mpeg"), flac: probe.canPlayType("audio/flac"), wav: probe.canPlayType("audio/wav"),
+    },
   });
 
   // ---------- utilidades ----------
@@ -62,6 +68,61 @@
   }
 
   const isPicture = (item) => item.kind === "image" || item.kind === "svg";
+  // Lo que se puede elegir para comparar: imágenes (variantes) y audio (tomas A/B).
+  const isSelectable = (item) => (isPicture(item) || item.kind === "audio") && item.src && item.path;
+
+  function duration(sec) {
+    if (!isFinite(sec)) return "";
+    const s = Math.round(sec);
+    return Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0");
+  }
+
+  /** Forma de onda del audio en un canvas; clic para saltar. Si el formato no se puede decodificar, no se pinta y ya. */
+  function waveform(item, canvas, audio) {
+    if (item.size && item.size > WAVE_MAX_BYTES) return canvas.remove();
+    let peaks = null;
+    const draw = () => {
+      if (!peaks) return;
+      const w = (canvas.width = canvas.clientWidth * devicePixelRatio);
+      const h = (canvas.height = canvas.clientHeight * devicePixelRatio);
+      const g = canvas.getContext("2d");
+      const css = getComputedStyle(canvas);
+      const played = audio.duration ? audio.currentTime / audio.duration : 0;
+      g.clearRect(0, 0, w, h);
+      const bar = w / peaks.length;
+      peaks.forEach((p, i) => {
+        g.fillStyle = i / peaks.length < played ? css.color : css.borderTopColor;
+        const bh = Math.max(1, p * h);
+        g.fillRect(i * bar, (h - bh) / 2, Math.max(1, bar - 1), bh);
+      });
+    };
+    fetch(item.src)
+      .then((r) => r.arrayBuffer())
+      .then((buf) => new OfflineAudioContext(1, 1, 44100).decodeAudioData(buf))
+      .then((ab) => {
+        const data = ab.getChannelData(0);
+        const n = 120;
+        const step = Math.floor(data.length / n) || 1;
+        peaks = [];
+        for (let i = 0; i < n; i++) {
+          let m = 0;
+          for (let j = i * step; j < Math.min(data.length, (i + 1) * step); j += 16) m = Math.max(m, Math.abs(data[j]));
+          peaks.push(m);
+        }
+        const top = Math.max(...peaks) || 1;
+        peaks = peaks.map((p) => p / top);
+        canvas.hidden = false;
+        draw();
+      })
+      .catch(() => canvas.remove());
+    audio.addEventListener("timeupdate", draw);
+    canvas.onclick = (ev) => {
+      if (!audio.duration) return;
+      const r = canvas.getBoundingClientRect();
+      audio.currentTime = ((ev.clientX - r.left) / r.width) * audio.duration;
+      draw();
+    };
+  }
 
   /** Pixel art: nítido y ampliado a un múltiplo entero, que es como se ve bien. */
   function fitPixel(img, maxW, maxH) {
@@ -79,7 +140,7 @@
 
   function card(item) {
     const c = el("div", "card");
-    c.dataset.kind = item.kind === "svg" ? "image" : item.kind;
+    c.dataset.kind = FILTER_KIND[item.kind] || item.kind;
     c.dataset.name = (item.name || "").toLowerCase();
     c.dataset.ts = item.timestamp || "";
     if (item.path) {
@@ -88,7 +149,7 @@
     }
 
     const head = el("div", "head");
-    if (isPicture(item) && item.src && item.path) {
+    if (isSelectable(item)) {
       const sel = button(selected.has(item.path) ? "pass-filled" : "circle-large-outline", "", T.selectToCompare, () => toggleSelect(item, sel), "sel");
       head.append(sel);
     } else {
@@ -99,8 +160,11 @@
     head.append(name);
     if (item.sub) head.append(el("span", "badge", T.subagent));
     if (item.versions) head.append(el("span", "badge", "v" + item.versions.length));
-    head.append(el("span", "meta", (item.action === "write" ? T.written : T.read) + " · " + time(item.timestamp)));
+    const verb = item.action === "sent" ? T.sent : item.action === "write" ? T.written : T.read;
+    const meta = el("span", "meta", verb + " · " + time(item.timestamp));
+    head.append(meta);
     c.append(head);
+    if (item.caption) c.append(el("div", "caption", item.caption));
 
     if (item.src && isPicture(item)) {
       const img = el("img", "thumb");
@@ -119,11 +183,36 @@
       v.onerror = () => {
         if (c.soundReady) return; // el error es de la versión con sonido: lo gestiona withSound
         v.replaceWith(el("div", "missing", T.cantShow));
-        c.video = undefined;
+        c.media = undefined;
         soundButton(c)?.remove();
       };
       c.append(v);
-      c.video = v;
+      c.media = v;
+    } else if (item.src && item.kind === "audio") {
+      const box = el("div", "audio");
+      const wave = el("canvas", "wave");
+      wave.hidden = true;
+      const a = el("audio");
+      a.src = item.src;
+      a.controls = true;
+      a.preload = "metadata";
+      a.onloadedmetadata = () => {
+        if (!c.durationShown) meta.textContent += " · " + duration(a.duration);
+        c.durationShown = true;
+      };
+      // Formato que este VS Code no sabe reproducir (.m4a/AAC): se ofrece convertir una copia con ffmpeg.
+      a.onerror = () => {
+        if (c.soundReady || c.convertOffered || !c.actions) return;
+        c.convertOffered = true;
+        const b = button("unmute", T.convert, T.convertTip, () => withSound(item, c, b), "primary");
+        c.actions.prepend(b);
+      };
+      box.append(wave, a);
+      c.append(box);
+      c.media = a;
+      waveform(item, wave, a);
+    } else if (item.kind === "pdf" && !item.missing) {
+      c.append(button("file-pdf", T.openPdf, "", () => vscode.postMessage({ type: "open", path: item.path }), "wide"));
     } else if (item.kind === "html") {
       c.append(button("globe", T.viewHtml, "", () => vscode.postMessage({ type: "openHtml", path: item.path }), "wide"));
     } else if (item.missing) {
@@ -140,6 +229,7 @@
         actions.append(snd);
       }
       const tools = el("span", "tools");
+      c.actions = actions;
       tools.append(
         button("go-to-file", "", T.open, post("open")),
         button("copy", "", T.copyPath, post("copyPath")),
@@ -257,9 +347,9 @@
   // ---------- vídeo con sonido ----------
 
   function withSound(item, c, btn) {
-    const v = c.video;
+    const v = c.media;
     if (!v) return;
-    if (canAac || c.soundReady) {
+    if ((canAac && item.kind === "video") || c.soundReady) {
       v.muted = false;
       v.play();
       return;
@@ -301,15 +391,25 @@
       notice.hidden = !m.text;
     } else if (m.type === "videoSrc") {
       const c = cardById(m.id);
-      if (!c || !c.video) return;
+      if (!c || !c.media) return;
       c.soundReady = true;
-      const t = c.video.currentTime;
-      c.video.src = m.src;
-      c.video.currentTime = t;
-      c.video.muted = false;
-      c.video.play();
+      const t = c.media.currentTime;
+      c.media.src = m.src;
+      c.media.currentTime = t;
+      c.media.muted = false;
+      c.media.play();
+      // La copia reproducible es la que se usa también al comparar tomas.
+      c.item.src = m.src;
+      // El original no se pudo decodificar y se quedó sin forma de onda: con la copia, sí.
+      if (c.item.kind === "audio" && !c.querySelector("canvas.wave")) {
+        const wave = el("canvas", "wave");
+        wave.hidden = true;
+        c.media.before(wave);
+        waveform(Object.assign({}, c.item, { size: 0 }), wave, c.media);
+      }
       const b = soundButton(c);
-      if (b) {
+      if (b && c.item.kind === "audio") b.remove(); // ya suena: el botón de convertir sobra
+      else if (b) {
         b.disabled = false;
         b.replaceChildren(icon("unmute"), document.createTextNode(" " + T.withSound));
       }
@@ -320,6 +420,11 @@
       if (m.action === "compare" && c && c.item.versions) openCompare(c.item);
       if (m.action === "select" && c) c.querySelector(".sel").click();
       if (m.action === "grid") $("compare").click();
+      if (m.action === "selclear") $("selclear").click();
+      if (m.action === "mediaState" && c && c.media) {
+        const md = c.media;
+        vscode.postMessage({ type: "mediaState", state: { src: md.currentSrc.split("/").pop(), err: md.error && md.error.code, ready: md.readyState, dur: md.duration } });
+      }
       if (m.action === "sound" && c) soundButton(c).click();
       if (m.action === "soundForce" && c) vscode.postMessage({ type: "withSound", id: c.item.id, path: c.item.path });
       if (m.action === "html" && c) c.querySelector("button.wide").click();
