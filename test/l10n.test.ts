@@ -33,3 +33,17 @@ describe("traducciones", () => {
     }
   });
 });
+
+describe("frases que se escriben en la terminal", () => {
+  // Si la terminal resulta ser un shell, una comilla o un $ en la frase rompería las comillas que protegen la ruta
+  // (con «I'll keep this one: '…'» un nombre de archivo preparado podía ejecutar un comando al pulsar Enter).
+  it("las plantillas de sendToClaude no llevan comillas, $, ` ni \\ en ningún idioma", () => {
+    const src = readFileSync(join(root, "src/extension.ts"), "utf8");
+    const keys = [...src.matchAll(/sendToClaude\(t\("((?:[^"\\]|\\.)*)"/g)].map((m) => m[1]);
+    expect(keys.length).toBeGreaterThan(0);
+    const es = json("l10n/bundle.l10n.es.json");
+    for (const k of keys) {
+      for (const text of [k, es[k]]) expect(text.replace("{0}", ""), k).not.toMatch(/['"`$\\]/);
+    }
+  });
+});

@@ -60,6 +60,29 @@ describe("findSessions", () => {
     expect(s.files).toEqual([path.join(projects, encodeProjectDir("/w/otro"), "persona.jsonl")]);
   });
 
+  it("una sesión de segundos que aún no dice quién la lanzó no se sigue todavía; una vieja sin marca, sí", () => {
+    session("/w/otro", "persona", 60_000);
+    const dir = path.join(projects, encodeProjectDir("/w/nueva"));
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, "recien.jsonl"), JSON.stringify({ type: "queue-operation" }) + "\n");
+    expect(findSessions(["/w/juego"])!.project).toBe("/w/otro");
+    const vieja = path.join(dir, "vieja.jsonl");
+    fs.writeFileSync(vieja, JSON.stringify({ type: "user", cwd: "/w/nueva", message: { content: "hola" } }) + "\n");
+    const t = new Date(Date.now() - 30_000);
+    fs.utimesSync(vieja, t, t);
+    fs.rmSync(path.join(dir, "recien.jsonl"));
+    expect(findSessions(["/w/juego"])!.project).toBe("/w/nueva");
+  });
+
+  it("la marca más allá de los primeros 64 KB (un prompt enorme) también cuenta", () => {
+    session("/w/otro", "persona", 60_000);
+    const dir = path.join(projects, encodeProjectDir("/w/tarea"));
+    fs.mkdirSync(dir, { recursive: true });
+    const f = path.join(dir, "larga.jsonl");
+    fs.writeFileSync(f, JSON.stringify({ type: "user", message: { content: "x".repeat(200_000) }, entrypoint: "sdk-cli", cwd: "/w/tarea" }) + "\n");
+    expect(findSessions(["/w/juego"])!.project).toBe("/w/otro");
+  });
+
   it("en el propio proyecto sí se siguen también las sesiones automáticas", () => {
     const a = session("/w/juego", "auto", 1000, "/w/juego", "sdk-cli");
     expect(findSessions(["/w/juego"])!.main).toBe(a);

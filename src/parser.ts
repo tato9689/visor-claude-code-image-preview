@@ -113,6 +113,29 @@ function inputPaths(input: any): string[] {
   return [...out];
 }
 
+/**
+ * Archivos que SendUserFile no pudo entregar (demasiado grandes, por ejemplo). El fallo no viene como is_error:
+ * el texto dice «N file(s) could NOT be delivered…» seguido de las rutas, y a veces toolUseResult.attachments lo detalla.
+ */
+function undeliveredPaths(text: string, toolUseResult: any): Set<string> {
+  const out = new Set<string>();
+  const i = text.search(/could NOT be delivered/i);
+  if (i >= 0) {
+    for (const line of text.slice(i).split("\n").slice(1)) {
+      const m = /^\s+(.+?)(?:\s+\([^)]*\))?:\s/.exec(line);
+      if (m) out.add(m[1]);
+    }
+  }
+  const att = toolUseResult?.attachments;
+  if (Array.isArray(att)) {
+    for (const a of att) {
+      const p = a?.path ?? a?.file ?? a?.filePath;
+      if (a?.upload_error && typeof p === "string") out.add(p);
+    }
+  }
+  return out;
+}
+
 /** El texto de un tool_result (cadena o lista de bloques de texto). */
 function resultText(content: unknown): string {
   if (typeof content === "string") return content;
@@ -150,6 +173,8 @@ export class TranscriptParser {
       this.stats.badJson++;
       return [];
     }
+    // Copias de la petición a la API: repiten los mismos tool_use/tool_result y los contarían dos veces.
+    if (d?.type === "api-request-blob") return [];
     const content = d?.message?.content;
     if (!Array.isArray(content)) return [];
     const out: MediaEvent[] = [];
@@ -223,7 +248,9 @@ export class TranscriptParser {
 
         // SendUserFile: lo que Claude ha decidido enseñarte. Suele ser un archivo que ya existía, así que no se filtra por fecha.
         if (use?.sent) {
+          const failed = undeliveredPaths(resultText(b.content), d.toolUseResult);
           use.sent.forEach((f, i) => {
+            if (failed.has(f)) return; // no le llegó: enseñarlo como «te lo ha mandado» sería mentir
             const p = absolute(f, use.cwd);
             out.push({ id: use.sent!.length > 1 ? `${b.tool_use_id}~${i}` : b.tool_use_id, kind: kindFromPath(p)!, path: p, tool, action: "sent", caption: use.caption, timestamp: use.timestamp ?? timestamp });
           });

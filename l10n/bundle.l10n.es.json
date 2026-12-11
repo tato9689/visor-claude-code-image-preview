@@ -2,7 +2,7 @@
   "No Claude Code sessions yet.": "No hay sesiones de Claude Code todavía.",
   "Can't read {0}: {1}": "No puedo leer {0}: {1}",
   "(image without file)": "(imagen sin archivo)",
-  "I'll keep this one: {0}": "Me quedo con esta: {0}",
+  "Keep this one: {0}": "Me quedo con esta: {0}",
   "The file is no longer on disk.": "El archivo ya no está en disco.",
   "Couldn't prepare the sound: {0}": "No he podido preparar el sonido: {0}",
   "open a terminal, run  winget install Gyan.FFmpeg  and restart VS Code": "abre una terminal, escribe  winget install Gyan.FFmpeg  y reinicia VS Code",
@@ -90,5 +90,8 @@
   "Open PDF": "Abrir PDF",
   "Make playable": "Hacer reproducible",
   "VS Code can't play this format: convert a copy with ffmpeg": "VS Code no sabe reproducir este formato: convierte una copia con ffmpeg",
-  "{0} takes · press 1, 2, 3… to switch at the same moment": "{0} tomas · pulsa 1, 2, 3… para cambiar en el mismo segundo"
+  "{0} takes · press 1, 2, 3… to switch at the same moment": "{0} tomas · pulsa 1, 2, 3… para cambiar en el mismo segundo",
+  "ffmpeg is not installed": "ffmpeg no está instalado",
+  "can't be played here: use “Make playable” on its card first": "no se puede reproducir aquí: usa antes «Hacer reproducible» en su tarjeta",
+  "No Claude session in this project. The only other ones are automated (claude -p) or in temporary folders, so Visor doesn't follow them.": "No hay sesión de Claude en este proyecto. Las demás son automáticas (claude -p) o de carpetas temporales, así que Visor no las sigue."
 }

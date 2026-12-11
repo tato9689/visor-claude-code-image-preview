@@ -48,10 +48,26 @@ describe("SendUserFile", () => {
     expect(p.parseLine(result("s1", "ok"))[0]).toMatchObject({ id: "s1", path: "/proy/out/corte.png" });
   });
 
-  it("si el envío falla, no sale nada", () => {
+  it("si el envío falla (is_error), no sale nada", () => {
     const p = new TranscriptParser();
     p.parseLine(use("s2", "SendUserFile", { files: ["/r/a.png"] }));
     expect(p.parseLine(result("s2", "too big", { is_error: true }))).toEqual([]);
+  });
+
+  it("lo que no se pudo entregar (texto real de Claude Code) no sale como «te lo ha mandado»", () => {
+    const p = new TranscriptParser();
+    p.parseLine(use("s3", "SendUserFile", { files: ["/r/ok.png", "/r/grande clip.mp4"] }));
+    const text = "1 file delivered to user.\n  /r/ok.png → file_uuid: x\n1 file could NOT be delivered to the user:\n" +
+      "  /r/grande clip.mp4 (38.4 MiB): 38.4 MiB exceeds the 30 MiB upload limit — send a smaller or compressed copy\nTell the user the file was not delivered and why.";
+    expect(p.parseLine(result("s3", text)).map((e) => e.path)).toEqual(["/r/ok.png"]);
+  });
+
+  it("las líneas api-request-blob (copias de la petición) no duplican eventos", () => {
+    const p = new TranscriptParser();
+    p.parseLine(use("r9", "Read", { file_path: "/r/a.png" }));
+    const blob = JSON.stringify({ type: "api-request-blob", message: { content: [{ type: "tool_result", tool_use_id: "r9", content: "ok" }] } });
+    expect(p.parseLine(blob)).toEqual([]);
+    expect(p.parseLine(result("r9", "ok"))).toHaveLength(1);
   });
 });
 

@@ -215,6 +215,11 @@
       a.src = it.src;
       a.controls = true;
       a.preload = "auto";
+      // Un formato que este VS Code no reproduce (.m4a sin convertir): se dice en la fila en vez de dejar un reproductor muerto.
+      a.onerror = () => {
+        row.classList.add("broken");
+        name.textContent = it.name + " — " + T.notPlayable;
+      };
       a.addEventListener("play", () => {
         for (const o of players) {
           if (o !== a && !o.paused) {
@@ -224,13 +229,16 @@
         }
         rows.forEach((r) => r.classList.toggle("playing", r === row));
       });
-      row.append(el("span", "num", String(i + 1)), el("span", "takename", it.name), a,
+      const name = el("span", "takename", it.name);
+      name.title = it.name;
+      row.append(el("span", "num", String(i + 1)), name, a,
         button("check", T.pick, T.pickTip, () => vscode.postMessage({ type: "pick", path: it.path }), "primary"));
       players.push(a);
       rows.push(row);
       list.append(row);
     });
     onKey = (ev) => {
+      if (ev.ctrlKey || ev.metaKey || ev.altKey) return; // Ctrl+1 y compañía son de VS Code
       const n = Number(ev.key);
       if (!(n >= 1 && n <= players.length)) return;
       const next = players[n - 1];
@@ -240,7 +248,8 @@
         next.currentTime = cur.currentTime;
         cur.pause();
       }
-      next.play();
+      const p = next.play();
+      if (p && p.catch) p.catch(() => {}); // si no se puede reproducir, ya lo dice su fila (onerror)
     };
     showViewer([el("span", "zoomlabel", T.takes.replace("{0}", items.length))], list);
   }

@@ -78,3 +78,4 @@ figcaption { font-size: 0.9em; opacity: 0.85; word-break: break-all; text-align:
 .take .num { font-weight: 700; text-align: center; opacity: 0.8; }
 .take .takename { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .take audio, .grid audio { width: 100%; min-width: 220px; }
+.take.broken .takename { color: var(--vscode-editorWarning-foreground, #cca700); white-space: normal; }

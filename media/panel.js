@@ -77,12 +77,15 @@
     return Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0");
   }
 
+  const WAVE_MAX_SECONDS = 10 * 60; // una locución, un efecto o una canción; un podcast de una hora, no
+  let waveQueue = Promise.resolve(); // de una en una: al abrir una sesión con 60 audios no se decodifican todos a la vez
+
   /** Forma de onda del audio en un canvas; clic para saltar. Si el formato no se puede decodificar, no se pinta y ya. */
   function waveform(item, canvas, audio) {
     if (item.size && item.size > WAVE_MAX_BYTES) return canvas.remove();
     let peaks = null;
     const draw = () => {
-      if (!peaks) return;
+      if (!peaks || !canvas.clientWidth) return; // oculta por un filtro: se pinta al volver a verse (ResizeObserver)
       const w = (canvas.width = canvas.clientWidth * devicePixelRatio);
       const h = (canvas.height = canvas.clientHeight * devicePixelRatio);
       const g = canvas.getContext("2d");
@@ -96,25 +99,51 @@
         g.fillRect(i * bar, (h - bh) / 2, Math.max(1, bar - 1), bh);
       });
     };
-    fetch(item.src)
-      .then((r) => r.arrayBuffer())
-      .then((buf) => new OfflineAudioContext(1, 1, 44100).decodeAudioData(buf))
-      .then((ab) => {
-        const data = ab.getChannelData(0);
-        const n = 120;
-        const step = Math.floor(data.length / n) || 1;
-        peaks = [];
-        for (let i = 0; i < n; i++) {
-          let m = 0;
-          for (let j = i * step; j < Math.min(data.length, (i + 1) * step); j += 16) m = Math.max(m, Math.abs(data[j]));
-          peaks.push(m);
-        }
-        const top = Math.max(...peaks) || 1;
-        peaks = peaks.map((p) => p / top);
-        canvas.hidden = false;
-        draw();
-      })
-      .catch(() => canvas.remove());
+    // Hace falta saber cuánto dura antes de decodificar nada.
+    const metadata = new Promise((resolve, reject) => {
+      if (audio.readyState >= 1) return resolve();
+      audio.addEventListener("loadedmetadata", () => resolve(), { once: true });
+      audio.addEventListener("error", () => reject(new Error("can't read the audio")), { once: true });
+      // Una tarjeta quitada (reset) puede no cargar nunca: sin este tope, la cola se quedaría parada para siempre.
+      setTimeout(() => reject(new Error("no metadata after 15 s")), 15000);
+    });
+    const job = () =>
+      metadata
+        .then(() => {
+          if (!(audio.duration <= WAVE_MAX_SECONDS)) throw new Error("longer than " + WAVE_MAX_SECONDS / 60 + " min");
+          return fetch(audio.currentSrc || item.src);
+        })
+        .then((r) => {
+          if (!r.ok) throw new Error("HTTP " + r.status);
+          return r.arrayBuffer();
+        })
+        .then((buf) => {
+          if (buf.byteLength > WAVE_MAX_BYTES) throw new Error("too big for a waveform");
+          // A 8 kHz: para 120 barras sobra, y ocupa 5 veces menos memoria que a 44,1 kHz.
+          return new OfflineAudioContext(1, 1, 8000).decodeAudioData(buf);
+        })
+        .then((ab) => {
+          const data = ab.getChannelData(0);
+          const n = 120;
+          const step = Math.floor(data.length / n) || 1;
+          peaks = [];
+          for (let i = 0; i < n; i++) {
+            let m = 0;
+            for (let j = i * step; j < Math.min(data.length, (i + 1) * step); j += 4) m = Math.max(m, Math.abs(data[j]));
+            peaks.push(m);
+          }
+          const top = Math.max(...peaks) || 1;
+          peaks = peaks.map((p) => p / top);
+          canvas.hidden = false;
+          draw();
+        })
+        .catch((err) => {
+          // Sin forma de onda no pasa nada grave (el reproductor sigue ahí); se apunta en la consola de herramientas del webview.
+          console.warn("Visor: no waveform for " + item.name + ": " + (err && err.message));
+          canvas.remove();
+        });
+    waveQueue = waveQueue.then(job);
+    if (window.ResizeObserver) new ResizeObserver(draw).observe(canvas);
     audio.addEventListener("timeupdate", draw);
     canvas.onclick = (ev) => {
       if (!audio.duration) return;
@@ -197,8 +226,8 @@
       a.controls = true;
       a.preload = "metadata";
       a.onloadedmetadata = () => {
-        if (!c.durationShown) meta.textContent += " · " + duration(a.duration);
-        c.durationShown = true;
+        if (!c.durationShown && isFinite(a.duration)) meta.textContent += " · " + duration(a.duration);
+        c.durationShown = c.durationShown || isFinite(a.duration);
       };
       // Formato que este VS Code no sabe reproducir (.m4a/AAC): se ofrece convertir una copia con ffmpeg.
       a.onerror = () => {
@@ -212,7 +241,7 @@
       c.media = a;
       waveform(item, wave, a);
     } else if (item.kind === "pdf" && !item.missing) {
-      c.append(button("file-pdf", T.openPdf, "", () => vscode.postMessage({ type: "open", path: item.path }), "wide"));
+      c.append(button("file-pdf", T.openPdf, "", () => vscode.postMessage({ type: "openPdf", path: item.path }), "wide"));
     } else if (item.kind === "html") {
       c.append(button("globe", T.viewHtml, "", () => vscode.postMessage({ type: "openHtml", path: item.path }), "wide"));
     } else if (item.missing) {
@@ -351,7 +380,7 @@
     if (!v) return;
     if ((canAac && item.kind === "video") || c.soundReady) {
       v.muted = false;
-      v.play();
+      play(v);
       return;
     }
     btn.disabled = true;
@@ -366,7 +395,29 @@
   }
 
   function soundButton(c) {
-    return [...c.querySelectorAll("button")].find((b) => b.querySelector(".codicon-unmute, .codicon-loading"));
+    return [...c.querySelectorAll("button")].find((b) => b.querySelector(".codicon-unmute, .codicon-loading, .codicon-mute"));
+  }
+
+  /** play() devuelve una promesa: si el archivo no se puede reproducir, de eso ya avisa onerror. */
+  function play(media) {
+    const p = media.play();
+    if (p && p.catch) p.catch(() => {});
+  }
+
+  /** Error de sonido visible en la tarjeta (no solo en el título del botón), con el botón listo para reintentar. */
+  function soundError(c, text) {
+    let note = c.querySelector(".sounderr");
+    if (!note) {
+      note = el("div", "missing sounderr");
+      (c.actions || c).before(note);
+    }
+    note.textContent = text;
+    const b = soundButton(c);
+    if (!b) return;
+    b.disabled = false;
+    if (c.item.kind === "audio") b.replaceChildren(icon("unmute"), document.createTextNode(" " + T.convert));
+    else b.replaceChildren(icon("mute"), document.createTextNode(" " + T.noSound));
+    b.title = text;
   }
 
   // ---------- mensajes de la extensión ----------
@@ -394,10 +445,17 @@
       if (!c || !c.media) return;
       c.soundReady = true;
       const t = c.media.currentTime;
+      // Si ni la copia suena, que se vea en la tarjeta en vez de quedarse un reproductor muerto.
+      c.media.onerror = () => {
+        c.soundReady = false;
+        soundError(c, T.soundFailed);
+      };
       c.media.src = m.src;
       c.media.currentTime = t;
       c.media.muted = false;
-      c.media.play();
+      play(c.media);
+      const err = c.querySelector(".sounderr");
+      if (err) err.remove();
       // La copia reproducible es la que se usa también al comparar tomas.
       c.item.src = m.src;
       // El original no se pudo decodificar y se quedó sin forma de onda: con la copia, sí.
@@ -405,7 +463,7 @@
         const wave = el("canvas", "wave");
         wave.hidden = true;
         c.media.before(wave);
-        waveform(Object.assign({}, c.item, { size: 0 }), wave, c.media);
+        waveform(c.item, wave, c.media);
       }
       const b = soundButton(c);
       if (b && c.item.kind === "audio") b.remove(); // ya suena: el botón de convertir sobra
@@ -431,12 +489,7 @@
       if (m.action === "kind") [...$("kinds").children].find((b) => b.dataset.kind === m.value).click();
     } else if (m.type === "soundFailed") {
       const c = cardById(m.id);
-      const b = c && soundButton(c);
-      if (b) {
-        b.disabled = false;
-        b.replaceChildren(icon("mute"), document.createTextNode(" " + T.noSound));
-        b.title = m.text || T.soundFailed;
-      }
+      if (c) soundError(c, m.text ? T.soundFailed + ": " + m.text : T.soundFailed);
     }
   });
   // Ya escucho: que la extensión mande el historial (lo enviado antes de este punto se habría perdido).

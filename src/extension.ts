@@ -172,13 +172,16 @@ class PreviewProvider implements vscode.WebviewViewProvider {
   }
 
   private connectOnce() {
-    const s = findSessions(this.workspacePaths());
+    const info = { skipped: 0 };
+    const s = findSessions(this.workspacePaths(), Date.now(), info);
     this.sources.clear();
     this.mainFile = this.sessionDir = undefined;
     if (!s) {
       this.post({ type: "notice", text: "" });
-      this.post({ type: "status", text: t("No Claude Code sessions yet.") });
-      this.log(`No Claude Code sessions in ${projectsRoot()}`);
+      this.post({ type: "status", text: info.skipped
+        ? t("No Claude session in this project. The only other ones are automated (claude -p) or in temporary folders, so Visor doesn't follow them.")
+        : t("No Claude Code sessions yet.") });
+      this.log(`No Claude Code sessions to follow in ${projectsRoot()}${info.skipped ? ` (${info.skipped} projects skipped: only automated or temporary sessions)` : ""}`);
       return;
     }
     const events: MediaEvent[] = [];
@@ -196,6 +199,7 @@ class PreviewProvider implements vscode.WebviewViewProvider {
     this.post({ type: "reset", items: this.items.map((e) => this.safeView(e)), session: path.basename(s.main, ".jsonl") });
     this.post({ type: "notice", text: s.own ? "" : t("No Claude session in this project yet. Showing the latest one, from {0}.", s.project ?? path.basename(s.dir)) });
     const stats = this.totalStats();
+    if (!s.own && info.skipped) this.log(`Skipped ${info.skipped} projects with only automated (claude -p / SDK) or temporary-folder sessions.`);
     this.log(`${s.own ? "Following this project's sessions" : "No session in this project; showing the latest from another one"}: ${s.files.map((f) => path.basename(f)).join(", ")} (${s.dir}). ` +
       `${stats.lines} lines, ${stats.toolResults} tool results, ${events.length} media files${stats.badJson ? `, ${stats.badJson} unreadable lines` : ""}.`);
     this.explainIfEmpty();
@@ -225,6 +229,8 @@ class PreviewProvider implements vscode.WebviewViewProvider {
 
   private read(src: Source): MediaEvent[] {
     const events = src.tailer.readNew().flatMap((l) => src.parser.parseLine(l)).filter(keepGuess);
+    // «~/…» o «/c/…» de Git Bash (p. ej. en SendUserFile) se abren donde de verdad están.
+    for (const e of events) if (e.path) e.path = localPath(e.path);
     if (src.sub) events.forEach((e) => (e.sub = true));
     return events;
   }
@@ -354,6 +360,9 @@ class PreviewProvider implements vscode.WebviewViewProvider {
       case "reveal":
         if (p) vscode.commands.executeCommand("revealInExplorer", vscode.Uri.file(p));
         break;
+      case "openPdf":
+        if (p) openPdf(p);
+        break;
       case "openHtml":
         if (p) openHtmlPanel(p);
         break;
@@ -361,10 +370,10 @@ class PreviewProvider implements vscode.WebviewViewProvider {
         if (p) sendToClaude(quotePath(p) + " ");
         break;
       case "pick":
-        if (p) sendToClaude(t("I'll keep this one: {0}", quotePath(p)));
+        if (p) sendToClaude(t("Keep this one: {0}", quotePath(p)));
         break;
       case "withSound":
-        if (p && typeof m.id === "string") this.withSound(m.id, p);
+        if (p && typeof m.id === "string") void this.withSound(m.id, p); // withSound captura sus propios errores
         break;
       case "view":
         this.showInViewer(m);
@@ -378,54 +387,78 @@ class PreviewProvider implements vscode.WebviewViewProvider {
     }
   }
 
+  /** Conversiones en marcha: dos tarjetas del mismo archivo (o un clic doble) comparten la misma, no compiten por el temporal. */
+  private converting = new Map<string, Promise<string>>();
+
   /**
    * VS Code no trae el decodificador de audio AAC (el de casi todos los .mp4 y los .m4a): el vídeo se ve pero no suena.
-   * Con ffmpeg se pasa el audio a Opus sin tocar la imagen (segundos, no recodifica el vídeo). Un audio suelto
-   * que el panel no sabe reproducir sale como .ogg con Opus.
+   * Con ffmpeg se pasa el audio a Opus sin tocar la imagen (segundos, no recodifica el vídeo). Un audio suelto sale
+   * como MP3 (o FLAC si este ffmpeg no trae el codificador de MP3): son los formatos que VS Code sí reproduce; Opus en .ogg, no.
+   * Pase lo que pase, el panel recibe «videoSrc» o «soundFailed»: el botón nunca se queda en «Preparando…».
    */
   private async withSound(id: string, file: string) {
+    try {
+      const out = await this.playableCopy(file);
+      this.lastSound = out;
+      const src = this.view?.webview.asWebviewUri(vscode.Uri.file(out)).toString();
+      this.post({ type: "videoSrc", id, src });
+    } catch (err: any) {
+      const gone = err?.code === "GONE";
+      const noFfmpeg = err?.code === "NO_FFMPEG";
+      const detail = gone ? t("The file is no longer on disk.") : noFfmpeg ? t("ffmpeg is not installed") : String(err?.message ?? err).slice(0, 300);
+      this.log(`Couldn't make ${file} playable: ${String(err?.message ?? err)}`);
+      this.post({ type: "soundFailed", id, text: detail });
+      if (noFfmpeg) return this.noFfmpeg(file);
+      if (!gone) vscode.window.showErrorMessage(t("Couldn't prepare the sound: {0}", detail));
+    }
+  }
+
+  private async playableCopy(file: string): Promise<string> {
     let st: fs.Stats;
     try {
       st = fs.statSync(file);
     } catch {
-      return this.post({ type: "soundFailed", id, text: t("The file is no longer on disk.") });
+      throw Object.assign(new Error("gone"), { code: "GONE" });
     }
-    // Un audio suelto sale como MP3 (o FLAC si este ffmpeg no trae el codificador de MP3): son los formatos que
-    // VS Code sí reproduce; Opus en .ogg, no. Un vídeo conserva la imagen tal cual y pasa el audio a Opus.
     const audioOnly = kindFromPath(file) === "audio";
-    const streams = audioOnly ? ["-vn", "-map", "0:a"] : ["-map", "0:v?", "-map", "0:a?", "-c:v", "copy"];
+    // Audio: solo la primera pista (MP3 y FLAC no admiten varias; un .m4a/.mka puede traer más).
+    const streams = audioOnly ? ["-vn", "-map", "0:a:0"] : ["-map", "0:v?", "-map", "0:a?", "-c:v", "copy"];
     const tries = audioOnly
       ? [{ ext: ".mp3", codec: ["-c:a", "libmp3lame", "-q:a", "2"] }, { ext: ".flac", codec: ["-c:a", "flac"] }]
       : [{ ext: ".mp4", codec: ["-c:a", "libopus", "-b:a", "128k"] }, { ext: ".mp4", codec: ["-c:a", "opus", "-b:a", "128k", "-strict", "-2"] }];
     const key = crypto.createHash("sha1").update(`${file}|${st.size}|${st.mtimeMs}`).digest("hex");
     const dir = vscode.Uri.joinPath(this.ctx.globalStorageUri, "audio").fsPath;
-    let out = tries.map((v) => path.join(dir, key + v.ext)).find((f) => fs.existsSync(f));
-    if (!out) {
+    const done = tries.map((v) => path.join(dir, key + v.ext)).find((f) => fs.existsSync(f));
+    if (done) return done;
+    const running = this.converting.get(key);
+    if (running) return running;
+    const job = (async () => {
       fs.mkdirSync(dir, { recursive: true });
-      let last: any;
+      const errors: string[] = [];
       for (const v of tries) {
         const dest = path.join(dir, key + v.ext);
-        const tmp = dest + ".part" + v.ext;
+        const tmp = `${dest}.${process.pid}-${Date.now()}.part${v.ext}`;
         try {
-          await run("ffmpeg", ["-y", "-v", "error", "-i", file, ...streams, ...v.codec, tmp]);
-          fs.renameSync(tmp, dest);
-          out = dest;
-          break;
+          // Solo archivos locales: un .mp3 que en realidad fuera una lista HLS no puede hacer que ffmpeg pida nada a la red.
+          await run("ffmpeg", ["-y", "-v", "error", "-protocol_whitelist", "file", "-i", file, ...streams, ...v.codec, tmp], audioOnly ? 2 * 60 * 1000 : 5 * 60 * 1000);
         } catch (err: any) {
           try { fs.unlinkSync(tmp); } catch { /* no llegó a crearse */ }
-          last = err;
-          if (err?.code === "ENOENT") break; // no hay ffmpeg: no tiene sentido probar otro codificador
+          if (err?.code === "ENOENT") throw Object.assign(new Error("ffmpeg not found"), { code: "NO_FFMPEG" });
+          errors.push(`${v.codec[1]}: ${err?.message ?? err}`);
+          this.log(`ffmpeg ${v.codec[1]} failed for ${file}: ${err?.message ?? err}${v === tries[tries.length - 1] ? "" : " — trying the next encoder"}`);
+          continue;
         }
+        fs.renameSync(tmp, dest);
+        return dest;
       }
-      if (!out) {
-        this.post({ type: "soundFailed", id });
-        if (last?.code === "ENOENT") return this.noFfmpeg(file);
-        return vscode.window.showErrorMessage(t("Couldn't prepare the sound: {0}", String(last?.message ?? last).slice(0, 300)));
-      }
+      throw new Error(errors.join(" · "));
+    })();
+    this.converting.set(key, job);
+    try {
+      return await job;
+    } finally {
+      this.converting.delete(key);
     }
-    this.lastSound = out;
-    const src = this.view?.webview.asWebviewUri(vscode.Uri.file(out)).toString();
-    this.post({ type: "videoSrc", id, src });
   }
 
   private async noFfmpeg(file: string) {
@@ -471,7 +504,7 @@ class PreviewProvider implements vscode.WebviewViewProvider {
 <script nonce="${nonce}" src="${media("viewer.js")}"></script></body></html>`;
     panel.webview.onDidReceiveMessage((r) => {
       if (r?.type === "viewerReady") panel.webview.postMessage(msg);
-      else if (r?.type === "pick" && typeof r.path === "string") sendToClaude(t("I'll keep this one: {0}", quotePath(r.path)));
+      else if (r?.type === "pick" && typeof r.path === "string") sendToClaude(t("Keep this one: {0}", quotePath(r.path)));
     });
     panel.onDidDispose(() => (this.viewer = undefined));
   }
@@ -534,14 +567,23 @@ export function quotePath(p: string): string {
   return `'${p.replace(/'/g, `'\\''`)}'`;
 }
 
+/**
+ * VS Code no pinta PDF por sí solo: en local se abre con el visor del sistema; en remoto (o si eso falla), en VS Code,
+ * donde lo enseña una extensión de PDF si la hay.
+ */
+async function openPdf(p: string) {
+  if (!vscode.env.remoteName && (await vscode.env.openExternal(vscode.Uri.file(p)))) return;
+  await vscode.commands.executeCommand("vscode.open", vscode.Uri.file(p));
+}
+
 function copyPath(p: string) {
   vscode.env.clipboard.writeText(p);
   vscode.window.setStatusBarMessage(t("Path copied"), 2000);
 }
 
-function run(cmd: string, args: string[]): Promise<void> {
+function run(cmd: string, args: string[], timeout = 5 * 60 * 1000): Promise<void> {
   return new Promise((resolve, reject) => {
-    cp.execFile(cmd, args, { timeout: 5 * 60 * 1000, windowsHide: true }, (err, _out, stderr) => {
+    cp.execFile(cmd, args, { timeout, windowsHide: true }, (err, _out, stderr) => {
       if (err) {
         (err as any).message = stderr?.trim() || err.message;
         reject(err);
@@ -608,14 +650,18 @@ function escapeHtml(s: string): string {
  * Las rutas sacadas de comandos de terminal solo cuentan si el archivo existe y se tocó
  * alrededor del comando (si no, un simple `ls foto.png` llenaría el panel).
  */
+/** «~/…» → carpeta del usuario; en Windows, «/c/Juegos/…» de Git Bash (la terminal de Claude) → «C:\\Juegos\\…». */
+function localPath(p: string): string {
+  let file = p.startsWith("~/") ? path.join(os.homedir(), p.slice(2)) : p;
+  const gitBash = /^\/([a-zA-Z])\/(.*)$/.exec(file);
+  if (process.platform === "win32" && gitBash) file = `${gitBash[1].toUpperCase()}:\\${gitBash[2]}`;
+  return file === p ? p : path.normalize(file);
+}
+
 function keepGuess(e: MediaEvent): boolean {
   if (!e.guess) return true;
   if (!e.path) return false;
-  let file = e.path.startsWith("~/") ? path.join(os.homedir(), e.path.slice(2)) : e.path;
-  // En Windows, la terminal de Claude (Git Bash) escribe /c/Juegos/… para C:\\Juegos\\…
-  const gitBash = /^\/([a-zA-Z])\/(.*)$/.exec(file);
-  if (process.platform === "win32" && gitBash) file = `${gitBash[1].toUpperCase()}:\\${gitBash[2]}`;
-  file = path.normalize(file);
+  const file = path.normalize(localPath(e.path));
   try {
     const st = fs.statSync(file);
     if (!st.isFile()) return false;
@@ -718,5 +764,6 @@ function viewerStrings(): Record<string, string> {
     pickTip: t("Types it for Claude (you press Enter)"),
     variants: t("{0} variants · click one to enlarge", "{0}"),
     takes: t("{0} takes · press 1, 2, 3… to switch at the same moment", "{0}"),
+    notPlayable: t("can't be played here: use “Make playable” on its card first"),
   };
 }

@@ -30,7 +30,7 @@ export const ACTIVE_MS = 30 * 60 * 1000;
  * si ninguna tiene, la última sesión de cualquier proyecto, marcada como ajena.
  * Lanza un error si ~/.claude/projects existe pero no se puede leer (permisos), para poder decirlo.
  */
-export function findSessions(workspacePaths: string[], now = Date.now()): Sessions | undefined {
+export function findSessions(workspacePaths: string[], now = Date.now(), info?: { skipped: number }): Sessions | undefined {
   const root = projectsRoot();
   let best: { dir: string; list: Jsonl[] } | undefined;
   for (const ws of workspacePaths) {
@@ -44,53 +44,88 @@ export function findSessions(workspacePaths: string[], now = Date.now()): Sessio
     // (`claude -p` en una tarea programada, casi siempre en una carpeta temporal): saltaría cada pocos minutos
     // a una sesión sin nada que ver y vaciaría el panel.
     own = false;
+    let skipped = 0;
     for (const name of readdirOrThrow(root)) {
-      if (isTempProject(name)) continue;
       const dir = path.join(root, name);
-      const list = jsonls(dir).filter((j) => !isAutomated(j.file));
-      if (list.length && (!best || list[0].mtime > best.list[0].mtime)) best = { dir, list };
+      if (isTempProject(name)) {
+        skipped += jsonls(dir).length ? 1 : 0;
+        continue;
+      }
+      // Solo se mira (y se lee) lo justo: de lo más nuevo a lo más viejo, hasta la primera sesión de una persona.
+      const all = jsonls(dir);
+      const i = all.findIndex((j) => !isAutomated(j.file, now));
+      if (i > 0 || (i < 0 && all.length)) skipped++;
+      if (i >= 0 && (!best || all[i].mtime > best.list[0].mtime)) best = { dir, list: all.slice(i) };
     }
+    if (info) info.skipped = skipped;
   }
   if (!best) return undefined;
   const [first, ...rest] = best.list;
-  const files = [first.file, ...rest.filter((j) => now - j.mtime < ACTIVE_MS).map((j) => j.file)];
+  const keep = (j: Jsonl) => now - j.mtime < ACTIVE_MS && (own || !isAutomated(j.file, now));
+  const files = [first.file, ...rest.filter(keep).map((j) => j.file)];
   return { dir: best.dir, main: first.file, files, own, project: own ? undefined : sessionCwd(first.file) };
 }
 
-/** Carpeta de proyecto que corresponde a una carpeta temporal (/tmp/…, /var/tmp/…, la del sistema). */
+/** Carpeta de proyecto que corresponde a una carpeta temporal (/tmp/…, /var/tmp/…, la del sistema; en macOS, /private/…). */
 export function isTempProject(name: string): boolean {
-  return [os.tmpdir(), "/tmp", "/var/tmp"].some((t) => {
-    const enc = encodeProjectDir(t);
-    return name === enc || name.startsWith(enc + "-");
-  });
+  return TEMP_PREFIXES.some((enc) => name === enc || name.startsWith(enc + "-"));
 }
 
+const TEMP_PREFIXES = (() => {
+  const dirs = new Set([os.tmpdir(), "/tmp", "/var/tmp", "/private/tmp", "/private/var/tmp", "/private/var/folders"]);
+  try {
+    dirs.add(fs.realpathSync(os.tmpdir()));
+  } catch { /* sin carpeta temporal: da igual */ }
+  return [...dirs].map(encodeProjectDir);
+})();
+
 const automatedCache = new Map<string, boolean>();
+const HEAD_BYTES = 64 * 1024;
+const MAX_HEAD_BYTES = 1024 * 1024; // un primer mensaje muy largo (un artículo entero en `claude -p`) empuja la marca más abajo
 
 /**
  * Sesión lanzada por un programa y no por una persona: Claude Code apunta «"entrypoint":"sdk-cli"» (o «sdk-…»)
- * en las líneas de `claude -p` y del Agent SDK, y «cli» en las de la terminal. Se mira solo el principio y se recuerda.
+ * en las líneas de `claude -p` y del Agent SDK, y «cli» en las de la terminal. Se mira el principio y se recuerda.
+ * Una sesión de pocos segundos que aún no lo dice cuenta como automática por ahora (las de `claude -p` empiezan
+ * con líneas sin la marca): así el panel no salta a ella y vuelve 4 s después.
  */
-export function isAutomated(file: string): boolean {
+export function isAutomated(file: string, now = Date.now()): boolean {
   const hit = automatedCache.get(file);
   if (hit !== undefined) return hit;
   let head = "";
+  let size = 0;
+  let mtime = 0;
   try {
-    const fd = fs.openSync(file, "r");
-    try {
-      const buf = Buffer.alloc(64 * 1024);
-      head = buf.subarray(0, fs.readSync(fd, buf, 0, buf.length, 0)).toString("utf8");
-    } finally {
-      fs.closeSync(fd);
-    }
+    const st = fs.statSync(file);
+    size = st.size;
+    mtime = st.mtimeMs;
+    head = readHead(file, HEAD_BYTES);
+    if (!ENTRY.test(head) && size > HEAD_BYTES) head = readHead(file, MAX_HEAD_BYTES);
   } catch {
     return false;
   }
-  const m = /"entrypoint"\s*:\s*"([^"]*)"/.exec(head);
-  if (!m) return false; // todavía sin decirlo (sesión recién creada): se vuelve a mirar en la siguiente vuelta
-  const automated = m[1].startsWith("sdk");
-  automatedCache.set(file, automated);
-  return automated;
+  const m = ENTRY.exec(head);
+  if (m) {
+    const automated = m[1].startsWith("sdk");
+    automatedCache.set(file, automated);
+    return automated;
+  }
+  // Sin la marca: recién nacida (se vuelve a mirar), o de una versión de Claude Code que no la escribía.
+  const young = now - mtime < 15_000 && size < MAX_HEAD_BYTES;
+  if (!young) automatedCache.set(file, false);
+  return young;
+}
+
+const ENTRY = /"entrypoint"\s*:\s*"([^"]*)"/;
+
+function readHead(file: string, bytes: number): string {
+  const fd = fs.openSync(file, "r");
+  try {
+    const buf = Buffer.alloc(bytes);
+    return buf.subarray(0, fs.readSync(fd, buf, 0, bytes, 0)).toString("utf8");
+  } finally {
+    fs.closeSync(fd);
+  }
 }
 
 /** La carpeta de trabajo que Claude apunta en cada línea del historial («cwd»), mirando solo el principio. */
