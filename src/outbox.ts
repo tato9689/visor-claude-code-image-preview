@@ -44,8 +44,9 @@ export function stamp(d = new Date()): string {
  * `root`: si se da, la carpeta tiene que quedar dentro (un repositorio preparado podría traer «.visor» como enlace
  * a otro sitio, p. ej. ~/.ssh). Nunca se sigue un enlace simbólico, ni en la carpeta ni en su .gitignore.
  */
-export function ensureOutbox(dir: string, root?: string): string {
-  fs.mkdirSync(dir, { recursive: true });
+export function ensureOutbox(dir: string, root?: string, privateDir = false): string {
+  // Carpeta temporal compartida (sin proyecto abierto): solo legible por este usuario.
+  fs.mkdirSync(dir, { recursive: true, mode: privateDir ? 0o700 : undefined });
   const st = fs.lstatSync(dir);
   if (st.isSymbolicLink() || !st.isDirectory()) throw new Error(`${dir} is a link or not a folder`);
   if (root) {
@@ -57,6 +58,7 @@ export function ensureOutbox(dir: string, root?: string): string {
   }
   // Carpeta compartida (la temporal, sin proyecto abierto): tiene que ser nuestra.
   if (typeof process.getuid === "function" && st.uid !== process.getuid()) throw new Error(`${dir} belongs to another user`);
+  if (privateDir && process.platform !== "win32" && (st.mode & 0o077) !== 0) fs.chmodSync(dir, 0o700);
   try {
     // «wx» no sigue enlaces: un .gitignore que sea un enlace (aunque apunte a la nada) da EEXIST y no se toca.
     fs.writeFileSync(path.join(dir, ".gitignore"), "# Visor: images you sent to Claude. Not part of the project.\n*\n", { flag: "wx" });
@@ -66,12 +68,21 @@ export function ensureOutbox(dir: string, root?: string): string {
   return dir;
 }
 
+/** ¿El .gitignore de la carpeta ignora todo (una línea «*»)? Un repositorio podría traer uno que no. */
+export function ignoresAll(dir: string): boolean {
+  try {
+    return fs.readFileSync(path.join(dir, ".gitignore"), "utf8").split(/\r?\n/).some((l) => l.trim() === "*" || l.trim() === "/*");
+  } catch {
+    return false;
+  }
+}
+
 /** Escribe sin pisar nada: si el nombre ya existe, añade -2, -3… */
-export function writeUnique(dir: string, stem: string, ext: string, bytes: Buffer): string {
+export function writeUnique(dir: string, stem: string, ext: string, bytes: Buffer, mode?: number): string {
   for (let i = 1; i < 1000; i++) {
     const file = path.join(dir, `${stem}${i === 1 ? "" : "-" + i}.${ext}`);
     try {
-      fs.writeFileSync(file, bytes, { flag: "wx" });
+      fs.writeFileSync(file, bytes, { flag: "wx", mode });
       return file;
     } catch (err) {
       if ((err as NodeJS.ErrnoException).code !== "EEXIST") throw err;
@@ -118,4 +129,20 @@ export function describeMark(m: Mark, words: { box: string; arrow: string; pin: 
     m.kind === "arrow" ? `${words.arrow} ${a},${b} → ${c},${d}` :
     `${words.pin} ${a},${b}`;
   return `${m.n} (${where})${m.note ? ": " + m.note : ""}`;
+}
+
+/** Nombre para enseñar en un aviso de VS Code: sin corchetes ni paréntesis, que ahí forman enlaces (también a comandos). */
+export function plainName(s: unknown, max = 120): string {
+  return oneLine(s, max).replace(/[[\]()<>`]/g, "");
+}
+
+/**
+ * ¿Se puede escribir este texto en una terminal sin saber si dentro hay un shell (bash, zsh, fish, PowerShell, cmd)?
+ * Nada que un shell interprete: ni $, `, \\, ;, &, |, <, >, (, ), !, %, *, ?, {, }, [, ], #, comillas dobles; comillas simples
+ * solo las dos que envuelven una ruta; y nada de «VAR=…» al principio (asignaría una variable a lo que escriba el usuario).
+ */
+export function shellSafe(text: string): boolean {
+  if (/[\\$`;&|<>()!%*?{}[\]#"]/.test(text)) return false;
+  if ((text.match(/'/g) ?? []).length > 2) return false;
+  return !/^[^\s/'"]*=/.test(text.trimStart());
 }

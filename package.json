@@ -203,6 +203,7 @@
         },
         "visor.sendTo": {
           "type": "string",
+          "scope": "machine",
           "enum": ["auto", "terminal", "chat", "clipboard"],
           "enumDescriptions": ["%config.sendTo.auto%", "%config.sendTo.terminal%", "%config.sendTo.chat%", "%config.sendTo.clipboard%"],
           "default": "auto",

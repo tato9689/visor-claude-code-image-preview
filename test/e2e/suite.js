@@ -221,6 +221,12 @@ exports.run = async function () {
     }
   } else console.log("  (sin xclip/xdotool: no se prueba el Ctrl+V real)");
 
+  // Varias imágenes a la vez (una de ellas BMP, que Claude no lee: va como PNG): una sola frase con todas las rutas.
+  typed = "";
+  const bmp = execSync(`convert -size 20x10 xc:'#09f' bmp:-`).toString("base64");
+  await ui({ action: "drop", files: [{ name: "uno.png", mime: "image/png", data: small("#111") }, { name: "dos.bmp", mime: "image/bmp", data: bmp }] });
+  check(await waitTyped(/uno-\d{8}-\d{6}\.png \S+dos-\d{8}-\d{6}\.png $/), `varias a la vez, en una frase y el BMP como PNG (${JSON.stringify(typed)})`);
+
   // Un archivo que no es imagen (aunque diga que lo es) no se guarda.
   const before = inOutbox().length;
   typed = "";
@@ -279,6 +285,16 @@ exports.run = async function () {
   for (let i = 0; i < 50 && !fs.readFileSync(sink, "utf8").includes("photo.jpg"); i++) await sleep(100);
   check(fs.readFileSync(sink, "utf8") === foto + " ", `escribe en la terminal que tiene Claude dentro aunque se llame «${real.name}» (${JSON.stringify(fs.readFileSync(sink, "utf8"))})`);
   real.dispose();
+  await sleep(500);
+  // Sin Claude a la vista, en una terminal cualquiera no se escribe nada que un shell pueda ejecutar: va al portapapeles.
+  const raro = path.join(ws, "a$(id).png");
+  fs.copyFileSync(foto, raro);
+  await vscode.env.clipboard.writeText("");
+  other.show();
+  await sleep(500);
+  await vscode.commands.executeCommand("visor.askChange", { path: raro });
+  for (let i = 0; i < 30 && !(await vscode.env.clipboard.readText()); i++) await sleep(100);
+  check((await vscode.env.clipboard.readText()) === `'${raro}' `, "una ruta con $(…) va al portapapeles, no a una terminal que podría ser un shell");
   other.dispose();
 
   const cmds = await vscode.commands.getCommands(true);

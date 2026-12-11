@@ -387,19 +387,48 @@
 
   const IMAGE_TYPES = /^image\/(png|jpeg|gif|webp|bmp)$/;
 
-  /** Cada imagen va a la extensión, que la guarda en el servidor (también por Remote-SSH) y escribe su ruta para Claude. */
-  function upload(files) {
+  /** Un archivo como data: URL. Un BMP se pasa a PNG: Claude no lee BMP. */
+  async function readImage(f) {
+    if (f.type === "image/bmp") {
+      const bmp = await createImageBitmap(f);
+      const c = document.createElement("canvas");
+      c.width = bmp.width;
+      c.height = bmp.height;
+      c.getContext("2d").drawImage(bmp, 0, 0);
+      return { name: (f.name || "image").replace(/\.bmp$/i, "") + ".png", data: c.toDataURL("image/png") };
+    }
+    return new Promise((resolve, reject) => {
+      const r = new FileReader();
+      r.onload = () => resolve({ name: f.name || "", data: r.result });
+      r.onerror = () => reject(r.error || new Error("FileReader"));
+      r.readAsDataURL(f);
+    });
+  }
+
+  /**
+   * Las imágenes van a la extensión en un solo mensaje: las guarda en el servidor (también por Remote-SSH) y escribe
+   * sus rutas para Claude de una vez. Devuelve cuántas se han podido leer.
+   */
+  async function upload(files) {
     const ok = files.filter((f) => IMAGE_TYPES.test(f.type));
     const bad = files.filter((f) => !IMAGE_TYPES.test(f.type));
     if (bad.length) vscode.postMessage({ type: "uploadRejected", names: bad.map((f) => f.name || f.type || "?").join(", ") });
+    const read = [];
+    const failed = [];
     for (const f of ok) {
-      const r = new FileReader();
-      r.onload = () => vscode.postMessage({ type: "upload", name: f.name || "", data: r.result });
-      r.onerror = () => (status.textContent = T.uploadFailed);
-      r.readAsDataURL(f);
+      try {
+        read.push(await readImage(f));
+      } catch (err) {
+        console.warn("Visor: can't read " + f.name, err);
+        failed.push(f.name || f.type);
+      }
     }
-    if (ok.length) status.textContent = "";
-    return ok.length;
+    if (failed.length) vscode.postMessage({ type: "uploadFailed", names: failed.join(", ") });
+    if (read.length) {
+      status.textContent = "";
+      vscode.postMessage({ type: "upload", files: read });
+    }
+    return read.length;
   }
 
   document.addEventListener("paste", (ev) => {
@@ -444,9 +473,11 @@
         const type = it.types.find((x) => IMAGE_TYPES.test(x));
         if (type) files.push(new File([await it.getType(type)], "image." + type.split("/")[1], { type }));
       }
-      if (upload(files)) return;
-      status.textContent = T.noImageInClipboard;
-    } catch {
+      if (!files.length) status.textContent = T.noImageInClipboard;
+      else await upload(files);
+    } catch (err) {
+      // El webview no siempre deja leer el portapapeles: Ctrl+V sobre el panel funciona siempre.
+      console.warn("Visor: clipboard.read failed", err);
       status.textContent = T.pasteHint;
     }
   };
@@ -581,11 +612,13 @@
       }
       if (m.action === "drop" || m.action === "pasteEvent") {
         // Imagen sintética: la prueba no puede arrastrar desde el escritorio, pero sí pasar por el mismo código.
-        const bin = atob(m.data);
-        const bytes = new Uint8Array(bin.length);
-        for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
         const dt = new DataTransfer();
-        dt.items.add(new File([bytes], m.name, { type: m.mime }));
+        for (const f of m.files || [m]) {
+          const bin = atob(f.data);
+          const bytes = new Uint8Array(bin.length);
+          for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+          dt.items.add(new File([bytes], f.name, { type: f.mime }));
+        }
         if (m.action === "drop") document.body.dispatchEvent(new DragEvent("drop", { dataTransfer: dt, bubbles: true, cancelable: true }));
         else document.body.dispatchEvent(new ClipboardEvent("paste", { clipboardData: dt, bubbles: true, cancelable: true }));
       }

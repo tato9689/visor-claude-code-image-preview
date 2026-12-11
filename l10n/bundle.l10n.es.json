@@ -131,5 +131,15 @@
   "Loading…": "Cargando…",
   "Can't load this image to annotate it.": "No puedo cargar esta imagen para anotarla.",
   "Back": "Volver",
-  "Remove": "Quitar"
+  "Remove": "Quitar",
+  "{0} has its own .gitignore that doesn't ignore everything: the images you send to Claude could end up in a commit.": "{0} trae su propio .gitignore y no ignora todo: las imágenes que le mandas a Claude podrían acabar en un commit.",
+  "It's too big to annotate (over {0} MB).": "Es demasiado grande para anotarla (más de {0} MB).",
+  "The annotated image is too big or damaged.": "La imagen anotada es demasiado grande o está dañada.",
+  "Annotated copy of {0} ({1} px, enlarged ×{2}; positions are in the original's pixels).": "Copia anotada de {0} ({1} px, ampliada ×{2}; las posiciones van en píxeles del original).",
+  "Couldn't reach Claude ({0}). The text is copied: paste it into Claude.": "No he podido llegar a Claude ({0}). El texto está copiado: pégaselo a Claude.",
+  "Copied for Claude: paste it into the chat and finish the sentence.": "Copiado para Claude: pégalo en el chat y termina la frase.",
+  "Couldn't reach Claude's chat panel. The text is copied: paste it there.": "No he podido llegar al panel de chat de Claude. El texto está copiado: pégalo ahí.",
+  "The “{0}” terminal doesn't look like Claude's, and this text has characters a shell could run. It's copied instead: paste it into Claude.": "La terminal «{0}» no parece la de Claude y este texto lleva caracteres que un shell podría ejecutar. Lo he copiado en su lugar: pégaselo a Claude.",
+  "Copied: paste it into Claude's chat and press Enter.": "Copiado: pégalo en el chat de Claude y pulsa Enter.",
+  "This image is too big for the browser to annotate.": "Esta imagen es demasiado grande para que el navegador la anote."
 }

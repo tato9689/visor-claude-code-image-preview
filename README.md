@@ -27,7 +27,7 @@ And it works the other way too: **paste a screenshot into the panel and Claude g
 - **Live panel** with everything Claude reads or generates: images, SVG, HTML, video, audio and PDF. Includes files created from the terminal (image generators, scripts), by **MCP tools** (fal, Gemini and similar) and by **subagents**. Two Claude sessions in the same project are followed together.
 - **Files Claude sends you.** When Claude uses *SendUserFile* (Remote Control, cloud sessions), the files show up as *sent to you*, with Claude's caption.
 - **Before / after.** When Claude redoes an image, compare the old and new version with a slider or side by side. Older versions are kept automatically, even after the file is overwritten.
-- **Ask for a change.** The *Change* button (or right-click on a card) types the file path into Claude's terminal, so you only add what you want changed. Using the Claude Code extension's chat panel instead of the terminal? The path goes in as an @-mention (`visor.sendTo` lets you choose: terminal, chat or clipboard).
+- **Ask for a change.** The *Change* button (or right-click on a card) types the file path into Claude's terminal, so you only add what you want changed. Visor finds the terminal where Claude runs even when its title is a task summary. Using the Claude Code extension's chat panel instead? A project file goes in as an @-mention; anything longer is copied for you to paste. If Visor can't tell which terminal is Claude's, it never types text a shell could run: it copies it instead. `visor.sendTo` lets you choose: terminal, chat or clipboard.
 - **Compare variants.** Select several images, see them in a grid and pick one: *"I'll keep this one"* is sent to Claude.
 - **Pixel art mode.** Small images (sprites, icons) are scaled up crisp, at whole-number zoom, over a transparency checkerboard.
 - **Audio takes, A/B.** Audio cards show the waveform and length. Select two or more takes and compare them: switching takes (click, or keys 1, 2, 3…) keeps the same second, so you really hear the difference. Pick one and Claude is told.
@@ -43,7 +43,7 @@ The extension runs next to Claude Code (on the remote host when you use Remote-S
 
 If the panel stays empty, open **Output → Visor**: it says which session it is following and what it found. When the current project has no session yet, the panel shows the latest one from another project and says so at the top.
 
-- No servers, no ports, no API keys. It only reads local files, and only writes the images you paste or annotate (in `.visor/`, or the folder set in `visor.saveFolder`).
+- No servers, no ports, no API keys. It only reads local files, and only writes the images you paste or annotate: in the project's `.visor/` (or `visor.saveFolder`, a per-machine setting: under Remote-SSH set it in the *Remote* settings), or in a private temporary folder when no folder is open.
 - Copies of previous image versions are stored in the extension's own storage and cleaned up after 30 days.
 
 ## Install

@@ -44,6 +44,13 @@
   let redraw = null; // repinta al cambiar el tamaño de la pestaña
   let onKey = null; // atajos de teclado de la vista actual (tomas de audio)
   function showViewer(bar, body) {
+    // Cada vista instala sus atajos y su repintado DESPUÉS de esto: los de la anterior no deben seguir vivos
+    // (Ctrl+Enter en la imagen mandaría una anotación que ya no se ve).
+    redraw = null;
+    onKey = null;
+    onAnnotDone = null;
+    pendingAnnot = null;
+    window.__annot = undefined;
     // Un audio sacado del documento seguiría sonando: se para antes de cambiar de vista.
     for (const m of viewerBody.querySelectorAll("audio, video")) m.pause();
     viewerBar.replaceChildren(...bar);
@@ -85,7 +92,6 @@
       pixel = img.naturalWidth <= PIXEL_MAX && img.naturalHeight <= PIXEL_MAX;
       apply();
     };
-    redraw = apply;
     showViewer(
       [
         button("zoom-out", "", T.zoomOut, zoom(0.5)),
@@ -101,6 +107,7 @@
       ],
       wrap,
     );
+    redraw = apply;
   }
 
   /** Antes / después: barra deslizante sobre las dos versiones, o lado a lado. */
@@ -199,8 +206,8 @@
       }
     }
     render();
-    redraw = render;
     showViewer([select, modeBtn], body);
+    redraw = render;
   }
 
   /**
@@ -239,6 +246,7 @@
       rows.push(row);
       list.append(row);
     });
+    showViewer([el("span", "zoomlabel", T.takes.replace("{0}", items.length))], list);
     onKey = (ev) => {
       if (ev.ctrlKey || ev.metaKey || ev.altKey) return; // Ctrl+1 y compañía son de VS Code
       const n = Number(ev.key);
@@ -253,7 +261,6 @@
       const p = next.play();
       if (p && p.catch) p.catch(() => {}); // si no se puede reproducir, ya lo dice su fila (onerror)
     };
-    showViewer([el("span", "zoomlabel", T.takes.replace("{0}", items.length))], list);
   }
 
   /** Variantes en cuadrícula: se elige una y se le dice a Claude. Si todo son audios, tomas A/B. */
@@ -299,7 +306,7 @@
     showViewer([el("span", "zoomlabel", T.loading)], el("div", "zoom"));
     if (item.src && item.src.startsWith("data:")) return annotate(item, item.src);
     pendingAnnot = { id, item };
-    vscode.postMessage({ type: "annotateSrc", id, path: item.path });
+    vscode.postMessage({ type: "annotateSrc", id, itemId: item.id, path: item.path });
   }
   let pendingAnnot = null;
 
@@ -353,6 +360,19 @@
     }
   }
 
+  /** Tamaño real de la imagen. Un SVG sin width/height no lo tiene: se saca de su viewBox (a 1024 de ancho). */
+  function naturalSize(img, src) {
+    if (img.naturalWidth && img.naturalHeight) return [img.naturalWidth, img.naturalHeight];
+    try {
+      const m = /^data:image\/svg\+xml;base64,(.*)$/.exec(src);
+      const vb = m && /viewBox\s*=\s*["']\s*[-\d.]+[\s,]+[-\d.]+[\s,]+([\d.]+)[\s,]+([\d.]+)/i.exec(atob(m[1]));
+      if (vb && +vb[1] > 0 && +vb[2] > 0) return [1024, Math.round((1024 * +vb[2]) / +vb[1])];
+    } catch (err) {
+      console.warn("Visor: can't read the SVG size", err);
+    }
+    return [1024, 768];
+  }
+
   function annotate(item, src) {
     const marks = []; // { n, kind, at: [...] en píxeles de la imagen, note }
     let tool = "box";
@@ -379,8 +399,7 @@
     let nh = 0;
     let pixel = false;
     function layout() {
-      nw = img.naturalWidth || 1024;
-      nh = img.naturalHeight || 768;
+      [nw, nh] = naturalSize(img, src);
       const narrow = window.innerWidth <= 700; // las notas van debajo de la imagen
       const availW = Math.max(200, wrap.clientWidth - (narrow ? 24 : side.offsetWidth + 40));
       const availH = Math.max(200, window.innerHeight - 70);
@@ -486,30 +505,44 @@
 
     function send() {
       if (!nw || sendBtn.disabled) return;
-      // Copia a tamaño real: la imagen con las marcas encima, gruesas en proporción a la imagen.
+      // Copia a tamaño real: la imagen con las marcas encima, gruesas en proporción a la imagen. Una imagen pequeña
+      // (sprite, icono) se amplía a un múltiplo entero, o las marcas la taparían; las posiciones siguen en sus píxeles.
+      const k = Math.max(nw, nh) < 400 ? Math.max(1, Math.floor(512 / Math.max(nw, nh))) : 1;
       const out = document.createElement("canvas");
-      out.width = nw;
-      out.height = nh;
+      out.width = nw * k;
+      out.height = nh * k;
       const g = out.getContext("2d");
+      if (!g) {
+        status.textContent = T.tooBigToAnnotate;
+        return;
+      }
       g.imageSmoothingEnabled = !pixel;
-      g.drawImage(img, 0, 0, nw, nh);
-      drawMarks(g, marks, 1, Math.max(3, Math.round(Math.max(nw, nh) / 320)));
+      g.drawImage(img, 0, 0, nw * k, nh * k);
+      drawMarks(g, marks, k, Math.max(3, Math.round(Math.max(nw * k, nh * k) / 320)));
       let png;
       try {
         png = out.toDataURL("image/png");
+        // Una foto enorme en PNG pasa del límite: en JPEG ocupa mucho menos.
+        if (png.length > 50 * 1024 * 1024) png = out.toDataURL("image/jpeg", 0.92);
       } catch (err) {
         status.textContent = T.cantAnnotate;
+        return;
+      }
+      if (png.length < 100) {
+        // «data:,»: el lienzo era más grande de lo que el navegador permite.
+        status.textContent = T.tooBigToAnnotate;
         return;
       }
       sendBtn.disabled = true;
       status.textContent = T.loading;
       vscode.postMessage({
-        type: "annotated", png, w: nw, h: nh, path: item.path, name: item.name, note: general.value,
+        type: "annotated", png, w: nw, h: nh, scale: k, path: item.path, name: item.name, note: general.value,
         marks: marks.map((m) => ({ kind: m.kind, at: m.at, note: m.note || "" })),
       });
     }
-    onAnnotDone = (ok) => {
-      status.textContent = ok ? T.sentOk : T.sendFailed;
+    showViewer(bar, wrap);
+    onAnnotDone = (how) => {
+      status.textContent = how === "clipboard" ? T.copiedOk : how === "terminal" || how === "shell" || how === "chat" ? T.sentOk : T.sendFailed;
       sendBtn.disabled = false;
     };
     onKey = (ev) => {
@@ -527,7 +560,6 @@
     };
     img.onerror = () => showViewer([button("arrow-left", T.back, "", () => openImage(item))], el("p", "annot-help", T.cantAnnotate));
     redraw = layout;
-    showViewer(bar, wrap);
     if (img.complete && img.naturalWidth) img.onload();
     // Para la prueba automática.
     window.__annot = { marks, general, send, renumber, ready: () => nw > 0 && img.complete };
@@ -545,10 +577,10 @@
       const it = pendingAnnot.item;
       pendingAnnot = null;
       if (m.src) annotate(it, m.src);
-      else showViewer([button("arrow-left", T.back, "", () => openImage(it))], el("p", "annot-help", T.cantAnnotate));
+      else showViewer([button("arrow-left", T.back, "", () => openImage(it))], el("p", "annot-help", T.cantAnnotate + (m.reason ? " " + m.reason : "")));
       return;
     }
-    if (m.type === "annotatedDone") return onAnnotDone && onAnnotDone(m.ok);
+    if (m.type === "annotatedDone") return onAnnotDone && onAnnotDone(m.how);
     if (m.type === "debugAnnot") {
       // La prueba automática dibuja marcas sin ratón; espera a que el editor y su imagen estén listos.
       let tries = 0;
